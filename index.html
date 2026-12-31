@@ -109,6 +109,18 @@ label.f.nodebit{display:flex;align-items:flex-start;gap:10px;padding:12px;border
 label.f.nodebit:has(input:checked){border-color:var(--blue)}
 label.f.nodebit input,.bulk-row input{width:24px;height:24px;min-height:24px;flex:none;margin:2px 0 0}
 .grid2:has(> #feeManualWrap[hidden]) > label.f{grid-column:1/-1}
+.quick-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+.quick-actions .btn{min-height:50px;padding:8px 6px}
+@media(min-width:760px){.quick-actions{grid-template-columns:repeat(4,1fr)}}
+.tag.tx-transfer{background:#e6eef6;color:#1f4e79}
+.tag.tx-withdraw{background:#fdecea;color:#b53628}
+.tag.tx-deposit{background:#e5f5eb;color:#187447}
+.qa-withdraw{border-color:#e5b8b1;color:#b53628;background:#fff8f6}
+.qa-deposit{border-color:#afd5be;color:#187447;background:#f6fcf8}
+.tx-seg{margin-bottom:8px}
+.tx-seg button.active[data-type=withdraw]{color:#b53628}
+.tx-seg button.active[data-type=deposit]{color:#187447}
+.tx-desc{background:#f4f7fa;border-radius:10px;padding:8px 10px;margin-bottom:10px;font-size:14px}
 .bulk-row{display:flex;align-items:flex-start;gap:10px;width:100%;min-height:44px;cursor:pointer;min-width:0}
 .check{display:flex;align-items:center;gap:6px;min-height:46px}
 .check input{width:22px;min-height:22px;flex:none}
@@ -162,7 +174,8 @@ const KEY='finance-ledger.v1';
 const APP='finance-ledger';
 const VERSION=2;
 const DEF_SETTINGS={feeRate:0.1425,feeMin:20,feeDiscount:10,taxNormal:0.3,taxDay:0.15,taxEtf:0.1};
-const TYPE_NAME={income:'收入',expense:'支出',transfer:'轉帳'};
+const TYPE_NAME={income:'收入',expense:'支出',transfer:'轉帳',withdraw:'提領花用',deposit:'存入'};
+const TX_TYPES=['transfer','withdraw','deposit'];
 const TRADE_NAME={buy:'買進',sell:'賣出',cashdiv:'現金股利',stockdiv:'股票股利'};
 const TAX_NAME={normal:'一般股票 0.3%',day:'現股當沖 0.15%',etf:'ETF 0.1%'};
 
@@ -233,10 +246,10 @@ function validate(x){
   d.accounts.push({id,type:a.type==='bank'?'bank':'cash',name:String(a.name),opening:isFinite(Number(a.opening))?Number(a.opening):0,note:String(a.note||''),example:!!a.example,createdAt:String(a.createdAt||'')});
  }
  for(const t of (Array.isArray(x.transactions)?x.transactions:[])){
-  if(!t||!t.id||!isDate(t.date))continue;const type=['income','expense','transfer'].includes(t.type)?t.type:null;if(!type)continue;
+  if(!t||!t.id||!isDate(t.date))continue;const type=['income','expense','transfer','withdraw','deposit'].includes(t.type)?t.type:null;if(!type)continue;
   const amount=Number(t.amount);if(!isFinite(amount)||amount<=0)continue;
   if(!ids.has(String(t.accountId)))continue;if(type==='transfer'&&!ids.has(String(t.toAccountId)))continue;
-  d.transactions.push({id:String(t.id),date:t.date,type,amount,accountId:String(t.accountId),toAccountId:type==='transfer'?String(t.toAccountId):'',category:type==='transfer'?'':String(t.category||'其他'),note:String(t.note||''),example:!!t.example,createdAt:String(t.createdAt||''),updatedAt:String(t.updatedAt||'')});
+  d.transactions.push({id:String(t.id),date:t.date,type,amount,accountId:String(t.accountId),toAccountId:type==='transfer'?String(t.toAccountId):'',category:TX_TYPES.includes(type)?'':String(t.category||'其他'),note:String(t.note||''),example:!!t.example,createdAt:String(t.createdAt||''),updatedAt:String(t.updatedAt||'')});
  }
  for(const t of (Array.isArray(x.trades)?x.trades:[])){
   if(!t||!t.id||!isDate(t.date))continue;const kind=['buy','sell','cashdiv','stockdiv'].includes(t.kind)?t.kind:null;if(!kind)continue;
@@ -272,7 +285,7 @@ const acct=id=>db.accounts.find(a=>a.id===id);
 const acctName=id=>{const a=acct(id);return a?a.name:'（已刪除帳戶）';};
 function balance(id){
  let b=acct(id)?acct(id).opening:0;
- for(const t of db.transactions){ if(t.type==='income'&&t.accountId===id)b+=t.amount; else if(t.type==='expense'&&t.accountId===id)b-=t.amount; else if(t.type==='transfer'){ if(t.accountId===id)b-=t.amount; if(t.toAccountId===id)b+=t.amount; } }
+ for(const t of db.transactions){ if(t.type==='income'&&t.accountId===id)b+=t.amount; else if(t.type==='expense'&&t.accountId===id)b-=t.amount; else if(t.type==='withdraw'&&t.accountId===id)b-=t.amount; else if(t.type==='deposit'&&t.accountId===id)b+=t.amount; else if(t.type==='transfer'){ if(t.accountId===id)b-=t.amount; if(t.toAccountId===id)b+=t.amount; } }
  for(const tr of db.trades){ if(tr.accountId===id)b+=tradeCash(tr); }
  return r2(b);
 }
@@ -305,7 +318,7 @@ function lotsText(sh){const lots=sh/1000;return fmt(sh)+' 股'+(sh>=1000?'（'+f
 /* unified ledger entries for lists */
 function ledgerEntries(){
  const out=[];
- for(const t of db.transactions){if(t.type!=='transfer')continue;out.push({src:'tx',id:t.id,date:t.date,createdAt:t.createdAt,type:t.type,example:t.example,raw:t});}
+ for(const t of db.transactions){if(!TX_TYPES.includes(t.type))continue;out.push({src:'tx',id:t.id,date:t.date,createdAt:t.createdAt,type:t.type,example:t.example,raw:t});}
  const {by}=computeHoldings(db.trades);
  for(const tr of db.trades){out.push({src:'trade',id:tr.id,date:tr.date,createdAt:tr.createdAt,type:tr.kind,example:tr.example,raw:tr});}
  return out.sort((a,b)=>b.date.localeCompare(a.date)||String(b.createdAt).localeCompare(String(a.createdAt)));
@@ -344,9 +357,11 @@ function entryHTML(e,opts){
  if(e.src==='tx'){
   let title,sub,amt,cls;
   if(r.type==='transfer'){title='轉帳：'+acctName(r.accountId)+' → '+acctName(r.toAccountId);amt=money(r.amount);cls='';}
+  else if(r.type==='withdraw'){title='從 '+acctName(r.accountId)+' 領出花費';amt='-'+money(r.amount);cls='out';}
+  else if(r.type==='deposit'){title='外部款項存入 '+acctName(r.accountId);amt='+'+money(r.amount);cls='in';}
   else{title=(r.category||'其他');amt=(r.type==='income'?'+':'-')+money(r.amount);cls=r.type==='income'?'in':'out';}
-  sub=e.date+'・'+(r.type==='transfer'?'':acctName(r.accountId)+'・')+(r.note||'');
-  return '<li class="item" data-entry="tx:'+esc(r.id)+'"><div class="main"><div class="t"><span class="tag">'+TYPE_NAME[r.type]+'</span>'+exTag(r.example)+esc(title)+'</div><div class="s">'+esc(sub)+'</div></div><div class="amt '+cls+'">'+amt+'</div>'+(opts.actions?'<div class="acts"><button class="icon-btn" data-act="edit-tx" data-id="'+esc(r.id)+'" aria-label="編輯">編輯</button><button class="icon-btn danger" data-act="del-tx" data-id="'+esc(r.id)+'" aria-label="刪除">刪除</button></div>':'')+'</li>';
+  sub=r.note&&(r.type==='withdraw'||r.type==='deposit')?e.date+'・'+r.note:e.date+'・'+(TX_TYPES.includes(r.type)?'':acctName(r.accountId)+'・')+(r.note||'');
+  return '<li class="item" data-entry="tx:'+esc(r.id)+'"><div class="main"><div class="t"><span class="tag tx-'+esc(r.type)+'">'+TYPE_NAME[r.type]+'</span>'+exTag(r.example)+esc(title)+'</div><div class="s">'+esc(sub)+'</div></div><div class="amt '+cls+'">'+amt+'</div>'+(opts.actions?'<div class="acts"><button class="icon-btn" data-act="edit-tx" data-id="'+esc(r.id)+'" aria-label="編輯">編輯</button><button class="icon-btn danger" data-act="del-tx" data-id="'+esc(r.id)+'" aria-label="刪除">刪除</button></div>':'')+'</li>';
  }
  const cash=tradeCash(r);let title=TRADE_NAME[r.kind]+' '+r.code+' '+r.name;
  let detail='';
@@ -370,7 +385,12 @@ function viewHome(){
  h+='<div class="stat"><div class="k">現金</div><div class="v" id="sumCash">'+money(a.cash)+'</div></div>';
  h+='<div class="stat"><div class="k">銀行</div><div class="v" id="sumBank">'+money(a.bank)+'</div></div>';
  h+='</div>';
- h+='<div class="row" style="margin-bottom:14px"><button class="btn primary" data-act="quick-add">＋ 轉帳（提款／存款）</button><button class="btn" data-act="quick-trade">＋ 記錄股票</button></div>';
+ h+='<div class="quick-actions">'+
+ '<button class="btn primary" data-act="quick-add">＋ 轉帳</button>'+
+ '<button class="btn qa-withdraw" data-act="quick-money" data-type="withdraw">＋ 提領花用</button>'+
+ '<button class="btn qa-deposit" data-act="quick-money" data-type="deposit">＋ 存入</button>'+
+ '<button class="btn" data-act="quick-trade">＋ 記錄股票</button></div>'+
+ '<p class="hint" style="margin:-6px 0 14px">提領花用：錢直接領出花掉，只減少該帳戶餘額，不會轉入現金帳戶。</p>';
  h+='<div class="two"><div>';
  h+='<section class="panel"><div class="between section-title"><h3>帳戶餘額</h3><button class="btn small" data-tab="accounts">管理</button></div>'+(db.accounts.length?'<ul class="list">'+db.accounts.map(x=>'<li class="item"><div class="main"><div class="t">'+exTag(x.example)+esc(x.name)+'</div><div class="s">'+(x.type==='bank'?'銀行帳戶':'現金')+'</div></div><div class="amt">'+money(balance(x.id))+'</div></li>').join('')+'</ul>':'<p class="muted">尚未建立帳戶</p>')+'</section>';
  h+='</div><div>';
@@ -385,13 +405,14 @@ function viewHome(){
 /* list */
 function viewList(){
  const f=ui.invFilter;
- let h='<section class="panel"><div class="between section-title"><h2>明細</h2><div class="row"><button class="btn small primary" data-act="quick-add">＋ 轉帳</button><button class="btn small" data-act="quick-trade">＋ 股票</button></div></div>';
+ let h='<section class="panel"><div class="between section-title"><h2>明細</h2><div class="row"><button class="btn small primary" data-act="quick-add">＋ 轉帳</button><button class="btn small qa-withdraw" data-act="quick-money" data-type="withdraw">＋ 提領花用</button><button class="btn small qa-deposit" data-act="quick-money" data-type="deposit">＋ 存入</button><button class="btn small" data-act="quick-trade">＋ 股票</button></div></div>';
  h+='<label class="f"><span>搜尋</span><input id="fltQ" type="search" placeholder="備註、帳戶、股票代號或名稱" value="'+esc(f.q)+'"></label>';
  h+='<details><summary>篩選日期、帳戶或類型</summary><div class="grid2"><label class="f"><span>起始日期</span><input type="date" id="fltFrom" value="'+esc(f.from)+'"></label><label class="f"><span>結束日期</span><input type="date" id="fltTo" value="'+esc(f.to)+'"></label></div>';
  h+='<div class="grid2"><label class="f"><span>帳戶</span><select id="fltAcct"><option value="">全部帳戶</option>'+db.accounts.map(a=>'<option value="'+esc(a.id)+'"'+(f.account===a.id?' selected':'')+'>'+esc(a.name)+'</option>').join('')+'</select></label>';
- h+='<label class="f"><span>類型</span><select id="fltType"><option value="">全部類型</option>'+[['transfer','轉帳'],['buy','股票買進'],['sell','股票賣出'],['cashdiv','現金股利'],['stockdiv','股票股利']].map(([k,n])=>'<option value="'+k+'"'+(f.type===k?' selected':'')+'>'+n+'</option>').join('')+'</select></label></div>';
+ h+='<label class="f"><span>類型</span><select id="fltType"><option value="">全部類型</option>'+[['transfer','轉帳'],['withdraw','提領花用'],['deposit','存入'],['buy','股票買進'],['sell','股票賣出'],['cashdiv','現金股利'],['stockdiv','股票股利']].map(([k,n])=>'<option value="'+k+'"'+(f.type===k?' selected':'')+'>'+n+'</option>').join('')+'</select></label></div>';
  h+='<button class="btn small" data-act="clear-filter">清除條件</button></details>';
  if(f.from||f.to||f.account||f.type)h+='<p class="row hint" style="margin-top:8px">目前已套用篩選條件'+(f.account?'：'+esc(acctName(f.account)):'')+' <button class="btn small" data-act="clear-filter">清除條件</button></p>';
+ if(cashTransfers().length)h+='<div style="margin-top:10px"><button class="btn small full" data-act="bulk-withdraw">把轉入現金的轉帳改為提領花用</button></div>';
  h+='<div id="listBody">'+listBody()+'</div></section>';
  return h;
 }
@@ -467,7 +488,7 @@ function viewAccounts(){
  h+='<label class="f"><span>當沖證交稅（%）</span><input name="taxDay" inputmode="decimal" value="'+s.taxDay+'"></label>';
  h+='<label class="f"><span>ETF 證交稅（%）</span><input name="taxEtf" inputmode="decimal" value="'+s.taxEtf+'"></label>';
  h+='</div><p class="hint">手續費＝成交金額 × 手續費率 × 折扣 ÷ 10，無條件捨去至元，不足最低手續費以最低手續費計。折扣 10 表示不打折，6 表示 6 折。證交稅無條件捨去至元。修改設定只影響之後新增或編輯的交易，已儲存的交易保留當時金額。</p><button class="btn primary" type="submit">儲存設定</button></form></section>';
- h+='<section class="panel"><h3 class="section-title">匯出與備份</h3><div class="row"><button class="btn" data-act="csv-tx">匯出轉帳 CSV</button><button class="btn" data-act="csv-trades">匯出股票交易 CSV</button><button class="btn" data-act="json-backup">下載 JSON 完整備份</button><button class="btn" data-act="json-restore">從 JSON 備份還原</button></div><p class="hint" style="margin-top:8px">資料儲存在這台裝置的這個瀏覽器中。連結下方的「雲端同步」後，可以存到你自己的 Google 雲端硬碟。清除瀏覽器資料會刪除紀錄，請仍定期下載 JSON 備份。</p></section>';
+ h+='<section class="panel"><h3 class="section-title">匯出與備份</h3><div class="row"><button class="btn" data-act="csv-tx">匯出轉帳、提領花用與存入 CSV</button><button class="btn" data-act="csv-trades">匯出股票交易 CSV</button><button class="btn" data-act="json-backup">下載 JSON 完整備份</button><button class="btn" data-act="json-restore">從 JSON 備份還原</button></div><p class="hint" style="margin-top:8px">資料儲存在這台裝置的這個瀏覽器中。連結下方的「雲端同步」後，可以存到你自己的 Google 雲端硬碟。清除瀏覽器資料會刪除紀錄，請仍定期下載 JSON 備份。</p></section>';
  h+='<section class="panel"><h3 class="section-title">其他</h3><div class="row">'+(hasExamples()?'<button class="btn" data-act="clear-examples">清除範例資料</button>':'')+'<button class="btn danger" data-act="reset-all">清空全部資料</button></div></section>';
  return h;
 }
@@ -479,23 +500,42 @@ function confirmDlg(msg,okText){return new Promise(res=>{const d=$('#cdlg');$('#
  const handler=e=>{const b=e.target.closest('button[data-c]');if(!b)return;d.removeEventListener('click',handler);d.close();res(b.dataset.c==='1');};
  d.addEventListener('click',handler);d.oncancel=()=>{d.removeEventListener('click',handler);res(false);};d.showModal();});}
 
-function txForm(t){
+const TX_DESC={
+ transfer:'帳戶之間移轉：從一個帳戶扣款，並把同樣金額加到另一個帳戶。',
+ withdraw:'錢直接領出花掉，或直接付款。只減少所選帳戶的餘額，不會轉入現金帳戶。',
+ deposit:'外部的錢存入帳戶，例如薪資、退款。只增加所選帳戶的餘額。'
+};
+function txForm(t,preset){
  const banks=db.accounts.filter(a=>a.type==='bank');
  const from=(banks[0]||db.accounts[0]||{}).id||'';
  const toA=db.accounts.find(a=>a.id!==from&&a.type==='cash')||db.accounts.find(a=>a.id!==from);
- const x=t||{type:'transfer',date:today(),amount:'',accountId:from,toAccountId:toA?toA.id:'',category:'',note:''};
- let h='<h3>'+(t?'編輯轉帳':'新增轉帳')+'</h3><form id="txForm" data-id="'+(t?esc(t.id):'')+'" autocomplete="off"><input type="hidden" name="type" value="transfer">';
+ const initial=preset||'transfer';
+ const x=t||{type:initial,date:today(),amount:'',accountId:from,toAccountId:toA?toA.id:'',category:'',note:''};
+ const tr=x.type==='transfer';
+ let h='<h3 id="txTitle">'+(t?'編輯':'新增')+TYPE_NAME[x.type]+'</h3><form id="txForm" data-id="'+(t?esc(t.id):'')+'" autocomplete="off"><input type="hidden" name="type" value="'+x.type+'">';
+ h+='<div class="seg tx-seg">'+TX_TYPES.map(k=>'<button type="button" data-act="tx-type" data-type="'+k+'" class="'+(x.type===k?'active':'')+'" aria-pressed="'+(x.type===k)+'">'+TYPE_NAME[k]+'</button>').join('')+'</div>';
+ h+='<p class="tx-desc" id="txDesc">'+TX_DESC[x.type]+'</p>';
  if(!t){
   const b=db.accounts.find(a=>a.type==='bank'),c=db.accounts.find(a=>a.type==='cash');
-  if(b&&c)h+='<div class="chips"><button type="button" data-act="tx-direction" data-dir="withdraw">提款（銀行 → 現金）</button><button type="button" data-act="tx-direction" data-dir="deposit">存款（現金 → 銀行）</button></div>';
+  if(b&&c)h+='<div class="chips" id="txDirections"'+(tr?'':' hidden')+'><button type="button" data-act="tx-direction" data-dir="withdraw">提款存入現金（銀行 → 現金）</button><button type="button" data-act="tx-direction" data-dir="deposit">現金存入銀行（現金 → 銀行）</button></div>';
  }
+ const dest=t&&t.type==='transfer'?acct(t.toAccountId):null;
+ if(dest&&dest.type==='cash')h+='<p class="hint" id="txConvertHint" style="margin-bottom:10px">如果這筆錢當時已領出花掉，請選上方的「提領花用」。儲存後，原本轉出帳戶的扣款不變，原本轉入的現金帳戶會扣回這筆金額。</p>';
  h+='<label class="f"><span>金額（元）</span><input class="big" name="amount" inputmode="decimal" placeholder="0" value="'+esc(x.amount)+'"></label>';
  h+='<label class="f"><span>日期</span><input type="date" name="date" value="'+esc(x.date)+'"></label>';
- h+='<div class="grid2"><label class="f"><span>轉出帳戶</span><select name="accountId">'+db.accounts.map(a=>'<option value="'+esc(a.id)+'"'+(a.id===x.accountId?' selected':'')+'>'+esc(a.name)+'</option>').join('')+'</select></label>';
- h+='<label class="f"><span>轉入帳戶</span><select name="toAccountId">'+db.accounts.map(a=>'<option value="'+esc(a.id)+'"'+(a.id===x.toAccountId?' selected':'')+'>'+esc(a.name)+'</option>').join('')+'</select></label></div>';
+ h+='<div class="'+(tr?'grid2':'')+'" id="txAccounts"><label class="f"><span id="txFromLabel">'+(tr?'轉出帳戶':x.type==='withdraw'?'扣款帳戶':'存入帳戶')+'</span><select name="accountId">'+db.accounts.map(a=>'<option value="'+esc(a.id)+'"'+(a.id===x.accountId?' selected':'')+'>'+esc(a.name)+'</option>').join('')+'</select></label>';
+ h+='<label class="f" id="txToWrap"'+(tr?'':' hidden')+'><span>轉入帳戶</span><select name="toAccountId">'+db.accounts.map(a=>'<option value="'+esc(a.id)+'"'+(a.id===x.toAccountId?' selected':'')+'>'+esc(a.name)+'</option>').join('')+'</select></label></div>';
  h+='<label class="f"><span>備註</span><input name="note" maxlength="100" placeholder="選填" value="'+esc(x.note)+'"></label><p class="err" id="txfErr" hidden></p>';
  h+='<div class="foot"><button type="button" class="btn" data-act="close-dlg">取消</button><button class="submit btn primary" type="submit">儲存</button></div></form>';
  return h;
+}
+
+function cashTransfers(){return db.transactions.filter(t=>t.type==='transfer'&&acct(t.toAccountId)&&acct(t.toAccountId).type==='cash');}
+function bulkWithdrawHTML(){
+ const ts=[...cashTransfers()].sort((a,b)=>b.date.localeCompare(a.date)||String(b.createdAt).localeCompare(String(a.createdAt)));
+ return '<h3>把轉帳改為提領花用</h3><p class="hint" style="margin-bottom:10px">請只勾選當時領出後已經花掉的轉帳。儲存後，原本轉出帳戶不變，現金帳戶會扣回對應金額。</p><form id="bulkWithdrawForm"><ul class="list">'+
+ ts.map(t=>'<li class="item"><label class="bulk-row"><input type="checkbox" name="pick" value="'+esc(t.id)+'"><span class="main"><span class="t" style="display:block;font-weight:600">'+exTag(t.example)+esc(acctName(t.accountId)+' → '+acctName(t.toAccountId))+'</span><span class="s" style="display:block">'+esc(t.date+(t.note?'・'+t.note:''))+'</span><span class="s" style="display:block">'+money(t.amount)+'</span></span></label></li>').join('')+
+ '</ul><div class="calc" id="bulkWithdrawSummary" style="margin-top:12px">已選 0 筆</div><p class="err" id="bulkWithdrawErr" hidden></p><div class="foot"><button type="button" class="btn" data-act="close-dlg">取消</button><button type="submit" class="btn primary">改為提領花用</button></div></form>';
 }
 
 function tradeForm(t,presetKind){
@@ -613,8 +653,8 @@ function legacyCashBook(){
 }
 function exportTxCSV(){
  const rows=[['日期','類型','金額','轉出帳戶','轉入帳戶','備註','範例']];
- for(const t of db.transactions.filter(t=>t.type==='transfer').sort((a,b)=>a.date.localeCompare(b.date)))rows.push([t.date,'轉帳',t.amount,acctName(t.accountId),acctName(t.toAccountId),t.note,t.example?'是':'']);
- download(toCSV(rows),'銀行與股票-轉帳-'+today()+'.csv','text/csv;charset=utf-8');toast('已匯出轉帳 CSV');
+ for(const t of db.transactions.filter(t=>TX_TYPES.includes(t.type)).sort((a,b)=>a.date.localeCompare(b.date)))rows.push([t.date,TYPE_NAME[t.type],t.amount,t.type==='deposit'?'':acctName(t.accountId),t.type==='transfer'?acctName(t.toAccountId):t.type==='deposit'?acctName(t.accountId):'',t.note,t.example?'是':'']);
+ download(toCSV(rows),'銀行與股票-轉帳提領存入-'+today()+'.csv','text/csv;charset=utf-8');toast('已匯出轉帳、提領花用與存入 CSV');
 }
 function exportTradesCSV(){
  const realizedMap=computeHoldings(db.trades).realizedById;
@@ -638,6 +678,18 @@ document.addEventListener('click',async e=>{
  const tb=e.target.closest('[data-tab]');if(tb){ui.tab=tb.dataset.tab;render();return;}
  const b=e.target.closest('[data-act]');if(!b)return;const act=b.dataset.act;
  if(act==='quick-add'){if(db.accounts.length<2){toast('請先在「帳戶」建立至少兩個帳戶，才能轉帳');ui.tab='accounts';render();return;}openDlg(txForm(null));return;}
+ if(act==='quick-money'){if(!db.accounts.length){toast('請先在「帳戶」新增帳戶');ui.tab='accounts';render();return;}openDlg(txForm(null,b.dataset.type));return;}
+ if(act==='tx-type'){
+  const f=$('#txForm'),k=b.dataset.type;if(!TX_TYPES.includes(k))return;
+  f.type.value=k;$('#txTitle').textContent=(f.dataset.id?'編輯':'新增')+TYPE_NAME[k];
+  f.querySelectorAll('[data-act=tx-type]').forEach(x=>{x.classList.toggle('active',x===b);x.setAttribute('aria-pressed',String(x===b));});
+  $('#txDesc').textContent=TX_DESC[k];  $('#txToWrap').hidden=k!=='transfer';$('#txAccounts').className=k==='transfer'?'grid2':'';
+  $('#txFromLabel').textContent=k==='transfer'?'轉出帳戶':k==='withdraw'?'扣款帳戶':'存入帳戶';
+  if($('#txDirections'))$('#txDirections').hidden=k!=='transfer';
+  if(k==='transfer'&&(!f.toAccountId.value||f.toAccountId.value===f.accountId.value)){const o=db.accounts.find(a=>a.id!==f.accountId.value);if(o)f.toAccountId.value=o.id;}
+  $('#txfErr').hidden=true;return;
+ }
+ if(act==='bulk-withdraw'){openDlg(bulkWithdrawHTML());return;}
  if(act==='tx-direction'){const f=$('#txForm');const bnk=db.accounts.find(a=>a.type==='bank'),c=db.accounts.find(a=>a.type==='cash');if(b.dataset.dir==='withdraw'){f.accountId.value=bnk.id;f.toAccountId.value=c.id;}else{f.accountId.value=c.id;f.toAccountId.value=bnk.id;}return;}
  if(act==='legacy-open'){ui.tab='accounts';render();const lp=$('#legacyPanel');if(lp){lp.querySelector('details').open=true;lp.scrollIntoView({block:'start'});}return;}
  if(act==='legacy-csv'){exportLegacyCSV();return;}
@@ -647,7 +699,7 @@ document.addEventListener('click',async e=>{
  if(act==='bulk-nodebit'){openDlg(bulkNoDebitHTML());return;}
  if(act==='close-dlg'){closeDlg();return;}
  if(act==='clear-filter'){ui.invFilter={q:'',from:'',to:'',account:'',category:'',type:''};render();return;}
- if(act==='edit-tx'){const t=db.transactions.find(x=>x.id===b.dataset.id&&x.type==='transfer');if(t)openDlg(txForm(t));return;}
+ if(act==='edit-tx'){const t=db.transactions.find(x=>x.id===b.dataset.id&&TX_TYPES.includes(x.type));if(t)openDlg(txForm(t));return;}
  if(act==='del-tx'){const t=db.transactions.find(x=>x.id===b.dataset.id);if(!t)return;if(await confirmDlg('確定刪除這筆'+TYPE_NAME[t.type]+' '+money(t.amount)+'？\n'+t.date+' '+(t.note||''),'刪除')){db.transactions=db.transactions.filter(x=>x.id!==t.id);save();render();toast('已刪除');}return;}
  if(act==='stock-view'){ui.stockView=b.dataset.v;render();return;}
  if(act==='edit-trade'){const t=db.trades.find(x=>x.id===b.dataset.id);if(t){openDlg(tradeForm(t));syncTradeKindUI(true);}return;}
@@ -683,6 +735,14 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
  const t=e.target;
+ if(t.closest('#bulkWithdrawForm')){
+  const chosen=new Set([...document.querySelectorAll('#bulkWithdrawForm [name=pick]:checked')].map(x=>x.value));
+  const totals=new Map();let n=0;
+  for(const tr of cashTransfers())if(chosen.has(tr.id)){n++;totals.set(tr.toAccountId,(totals.get(tr.toAccountId)||0)+tr.amount);}
+  $('#bulkWithdrawErr').hidden=true;
+  $('#bulkWithdrawSummary').innerHTML='<div><span>已選 '+n+' 筆</span></div>'+[...totals].map(([id,v])=>'<div><span>'+esc(acctName(id))+' 減少</span><span>'+money(v)+'</span></div>').join('');
+  return;
+ }
  if(t.closest('#bulkNoDebitForm')){
   const chosen=new Set([...document.querySelectorAll('#bulkNoDebitForm [name=pick]:checked')].map(x=>x.value));
   const totals=new Map();
@@ -706,6 +766,13 @@ document.addEventListener('change',e=>{
 
 document.addEventListener('submit',e=>{
  const f=e.target;e.preventDefault();
+ if(f.id==='bulkWithdrawForm'){
+  const chosen=new Set([...f.querySelectorAll('[name=pick]:checked')].map(x=>x.value));
+  if(!chosen.size)return showErr('#bulkWithdrawErr','請勾選要改為提領花用的轉帳');
+  const now=new Date().toISOString();let n=0;
+  for(const t of cashTransfers())if(chosen.has(t.id)){t.type='withdraw';t.toAccountId='';t.updatedAt=now;t.example=false;n++;}
+  save();closeDlg();render();toast('已將 '+n+' 筆轉帳改為提領花用');return;
+ }
  if(f.id==='bulkNoDebitForm'){
   const chosen=new Set([...f.querySelectorAll('[name=pick]:checked')].map(x=>x.value));
   if(!chosen.size)return showErr('#bulkErr','請勾選要改為不扣款的買進紀錄');
@@ -717,9 +784,9 @@ document.addEventListener('submit',e=>{
   const type=f.type.value;const amt=num(f.amount.value);const date=f.date.value;const accountId=f.accountId.value;const to=f.toAccountId.value;
   if(!isFinite(amt)||amt<=0)return showErr('#txfErr','請輸入大於 0 的金額');
   if(!isDate(date))return showErr('#txfErr','請選擇日期');
-  if(type!=='transfer')return;
-  if(f.dataset.id){const old=db.transactions.find(x=>x.id===f.dataset.id);if(!old||old.type!=='transfer')return;}
-  if(!acct(accountId))return showErr('#txfErr','請選擇轉出帳戶');
+  if(!TX_TYPES.includes(type))return;
+  if(f.dataset.id){const old=db.transactions.find(x=>x.id===f.dataset.id);if(!old||!TX_TYPES.includes(old.type))return;}
+  if(!acct(accountId))return showErr('#txfErr','請選擇帳戶');
   if(type==='transfer'&&(to===accountId||!acct(to)))return showErr('#txfErr','轉出與轉入帳戶不能相同');
   const now=new Date().toISOString();const id=f.dataset.id;
   const data={date,type,amount:r2(amt),accountId,toAccountId:type==='transfer'?to:'',category:'',note:f.note.value.trim(),updatedAt:now};
@@ -763,7 +830,7 @@ $('#importFile').addEventListener('change',async e=>{
  const file=e.target.files[0];if(!file)return;
  try{const text=await file.text();const clean=validate(JSON.parse(text));
   if(!Array.isArray(JSON.parse(text).accounts))throw new Error('這不是「銀行與股票」的備份檔');
-  if(await confirmDlg('用備份檔還原？目前的資料會被取代。\n備份內容：帳戶 '+clean.accounts.length+' 個、轉帳與舊收支 '+clean.transactions.length+' 筆、股票 '+clean.trades.length+' 筆。','還原')){db=clean;loadProblem=null;save();render();toast('已還原備份');}
+  if(await confirmDlg('用備份檔還原？目前的資料會被取代。\n備份內容：帳戶 '+clean.accounts.length+' 個、轉帳、提領花用、存入與舊收支 '+clean.transactions.length+' 筆、股票 '+clean.trades.length+' 筆。','還原')){db=clean;loadProblem=null;save();render();toast('已還原備份');}
  }catch(err){toast('還原失敗：'+err.message);}
 });
 
