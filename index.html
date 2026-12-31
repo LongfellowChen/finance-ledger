@@ -356,7 +356,7 @@ function computeHoldings(trades){
  }
  return {by,errors,realizedById};
 }
-function holdingsList(){const {by}=computeHoldings(db.trades);return Object.values(by).sort((a,b)=>(a.market===b.market?0:a.market==='TW'?-1:1)||a.code.localeCompare(b.code));}
+function holdingsList(){const {by}=computeHoldings(db.trades);for(const h of Object.values(by)){if(nlPlaceholder(h.name,h.code))h.name=nlDisplay(h.market,h.code,h.name);}return Object.values(by).sort((a,b)=>(a.market===b.market?0:a.market==='TW'?-1:1)||a.code.localeCompare(b.code));}
 function hasUS(){return db.trades.some(isUS)||db.accounts.some(a=>a.currency==='USD');}
 function stockName(code){const mk=keyMarket(code),cd=keyCode(code);const l=[...db.trades].filter(t=>tradeMarket(t)===mk&&t.code===cd&&t.name).sort(tradeOrder);return l.length?l[l.length-1].name:'';}
 function lotsText(sh,market){if(market==='US')return shareFmt(sh)+' 股';const lots=sh/1000;return fmt(sh)+' 股'+(sh>=1000?'（'+fmt(lots,lots%1?2:0)+' 張）':'');}
@@ -412,6 +412,7 @@ function render(){renderNav();const m=$('#main');
  else if(ui.tab==='accounts')m.innerHTML=banner()+viewAccounts();
  window.scrollTo(0,0);
  mqDiscover();
+ if(typeof mqStarted!=='undefined'&&mqStarted)nlBackfill();
 }
 
 function entryHTML(e,opts){
@@ -427,7 +428,7 @@ function entryHTML(e,opts){
   return '<li class="item" data-entry="tx:'+esc(r.id)+'"><div class="main"><div class="t"><span class="tag tx-'+esc(r.type)+'">'+TYPE_NAME[r.type]+'</span>'+exTag(r.example)+esc(title)+'</div><div class="s">'+esc(sub)+'</div></div><div class="amt '+cls+'">'+amt+'</div>'+(opts.actions?'<div class="acts"><button class="icon-btn" data-act="edit-tx" data-id="'+esc(r.id)+'" aria-label="編輯">編輯</button><button class="icon-btn danger" data-act="del-tx" data-id="'+esc(r.id)+'" aria-label="刪除">刪除</button></div>':'')+'</li>';
  }
  const cash=tradeCash(r);const us=isUS(r);const nm=n=>us?usd(n):money(n);const nf=n=>us?fmt(n,2):fmt(n);
- let title=TRADE_NAME[r.kind]+' '+r.code+' '+r.name;
+ let title=TRADE_NAME[r.kind]+' '+r.code+' '+(nlPlaceholder(r.name,r.code)?nlDisplay(tradeMarket(r),r.code,r.name):r.name);
  let detail='';
  if(r.kind==='buy'||r.kind==='sell')detail=(us?shareFmt(r.shares):fmt(r.shares))+' 股 × '+fmt(r.price,2)+'・手續費 '+nf(r.fee)+(r.kind==='sell'&&!us?'・證交稅 '+fmt(r.tax):'');
  else if(r.kind==='cashdiv')detail='股利 '+nm(r.amount)+(us&&r.tax?'・預扣稅 '+usd(r.tax):'')+(r.fee?'・扣費 '+nf(r.fee):'');
@@ -635,8 +636,8 @@ function tradeForm(t,presetKind){
  h+='<label class="f nodebit" id="noDebitWrap"'+(x.kind==='buy'?'':' hidden')+'><input type="checkbox" name="noDebit"'+(isNoDebit(x)?' checked':'')+'><div><strong>既有持股，不扣款</strong><div class="hint">記錄以前就持有的股票，只增加持股和成本，不會扣除任何帳戶的錢。</div></div></label>';
  h+='<div class="grid2"><label class="f"><span>日期</span><input type="date" name="date" value="'+esc(x.date)+'"></label><label class="f"><span>股票代號</span><input name="code" list="codeList" value="'+esc(x.code)+'" placeholder="'+(isUS(x)?'例：AAPL、VOO、BRK.B':'例：2330')+'" inputmode="text" autocapitalize="characters"></label></div>';
  const codes=[...new Set(db.trades.map(z=>z.code))];
- h+='<datalist id="codeList">'+codes.map(c=>'<option value="'+esc(c)+'">'+esc(stockName(c))+'</option>').join('')+'</datalist>';
- h+='<label class="f"><span>股票名稱</span><input name="name" value="'+esc(x.name||stockName(x.code))+'" placeholder="'+(isUS(x)?'例：Apple':'例：台積電')+'"></label>';
+ h+='<datalist id="codeList">'+codes.map(c=>'<option value="'+esc(c)+'">'+esc(nlDisplay(/^[A-Za-z]/.test(c)?'US':'TW',c,stockName(holdKey(/^[A-Za-z]/.test(c)?'US':'TW',c))))+'</option>').join('')+'</datalist>';
+ h+='<label class="f"><span>股票名稱</span><input name="name" value="'+esc(x.name||(x.code?nlDisplay(tradeMarket(x),x.code,''):''))+'" placeholder="'+(isUS(x)?'例：Apple':'例：台積電')+'"></label><p class="hint" id="trNameHint" role="status" style="margin:-4px 0 8px;overflow-wrap:anywhere" hidden></p>';
  h+='<div id="trShares"'+(x.kind==='cashdiv'?' hidden':'')+'><div class="'+(isUS(x)?'':'grid2')+'" id="trSharesGrid"><label class="f" id="unitWrap"'+(isUS(x)?' hidden':'')+'><span>數量單位</span><select name="unit"><option value="share">股（零股）</option><option value="lot">張（1 張 = 1000 股）</option></select></label><label class="f"><span id="qtyLabel">股數</span><input name="qty" inputmode="decimal" value="'+esc(x.shares)+'"></label></div></div>';
  h+='<div id="trPrice"'+(x.kind==='buy'||x.kind==='sell'?'':' hidden')+'><label class="f"><span id="priceLabel">成交價（每股'+(isUS(x)?'，美元':'')+'）</span><input name="price" inputmode="decimal" value="'+esc(x.price||'')+'"></label></div>';
  h+='<div id="trAmount"'+(x.kind==='cashdiv'?'':' hidden')+'><label class="f"><span id="amountLabel">現金股利金額（'+(isUS(x)?'美元':'元')+'）</span><input name="amount" inputmode="decimal" value="'+esc(x.amount||'')+'"></label></div>';
@@ -839,21 +840,21 @@ document.addEventListener('click',async e=>{
  if(act==='legacy-csv'){exportLegacyCSV();return;}
  if(act==='legacy-json'){download(JSON.stringify(legacyCashBook(),null,2),'收支記帳-舊收支-'+today()+'.json','application/json');toast('已下載，可在收支記帳匯入');return;}
  if(act==='legacy-move'){openDlg('<h3>把舊收支帶到新的記帳</h3><p>在同一個瀏覽器中，開啟 <a href="../cash-book/">收支記帳</a>，到「分類與備份」按「帶入舊的收支紀錄」即可。</p><p style="margin-top:10px">如果要在另一台裝置使用，可以下載檔案，再到收支記帳匯入。</p><p class="hint" style="margin-top:10px">帶入只會複製非範例紀錄，這裡原本的紀錄和帳戶餘額不變。</p><div class="foot"><button class="btn" data-act="legacy-json">下載檔案</button><button class="btn primary" data-act="close-dlg">關閉</button></div>');return;}
- if(act==='quick-trade'){openDlg(tradeForm(null));syncTradeKindUI(true);return;}
+ if(act==='quick-trade'){openDlg(tradeForm(null));syncTradeKindUI(true);nlState($('#tradeForm'));return;}
  if(act==='bulk-nodebit'){openDlg(bulkNoDebitHTML());return;}
  if(act==='close-dlg'){closeDlg();return;}
  if(act==='clear-filter'){ui.invFilter={q:'',from:'',to:'',account:'',category:'',type:''};render();return;}
  if(act==='edit-tx'){const t=db.transactions.find(x=>x.id===b.dataset.id&&TX_TYPES.includes(x.type));if(t)openDlg(txForm(t));return;}
  if(act==='del-tx'){const t=db.transactions.find(x=>x.id===b.dataset.id);if(!t)return;if(await confirmDlg('確定刪除這筆'+TYPE_NAME[t.type]+' '+money(t.amount)+'？\n'+t.date+' '+(t.note||''),'刪除')){db.transactions=db.transactions.filter(x=>x.id!==t.id);save();render();toast('已刪除');}return;}
  if(act==='stock-view'){ui.stockView=b.dataset.v;render();return;}
- if(act==='edit-trade'){const t=db.trades.find(x=>x.id===b.dataset.id);if(t){openDlg(tradeForm(t));syncTradeKindUI(true);}return;}
+ if(act==='edit-trade'){const t=db.trades.find(x=>x.id===b.dataset.id);if(t){openDlg(tradeForm(t));syncTradeKindUI(true);if(nlPlaceholder(t.name,t.code)&&!nlSaved(tradeMarket(t),t.code))nlUpdate($('#tradeForm'),true);else nlState($('#tradeForm'));}return;}
  if(act==='del-trade'){const t=db.trades.find(x=>x.id===b.dataset.id);if(!t)return;
   const rest=db.trades.filter(x=>x.id!==t.id);const errs=computeHoldings(rest).errors;
   let msg='確定刪除這筆'+TRADE_NAME[t.kind]+' '+t.code+' '+t.name+'？'+String.fromCharCode(10)+t.date+(isNoDebit(t)?'，這筆紀錄沒有扣款，帳戶餘額不會改變。':'，交割帳戶餘額會回復。');
   if(errs.length)msg+='\n注意：刪除後會有賣出超過持股的情況：\n'+errs.map(x=>x.msg).join('\n');
   if(await confirmDlg(msg,'刪除')){db.trades=rest;save();render();toast('已刪除');}return;}
  if(act==='trf-kind'){const f=$('#tradeForm');f.kind.value=b.dataset.kind;syncTradeKindUI();return;}
- if(act==='trf-market'){const f=$('#tradeForm');if(!f)return;f.market.value=b.dataset.market==='US'?'US':'TW';if(f.market.value==='US'&&!f.dataset.id&&!f.accountId.value){const a=db.accounts.find(a=>a.currency==='USD');if(a)f.accountId.value=a.id;}syncTradeKindUI();return;}
+ if(act==='trf-market'){const f=$('#tradeForm');if(!f)return;f.market.value=b.dataset.market==='US'?'US':'TW';if(f.market.value==='US'&&!f.dataset.id&&!f.accountId.value){const a=db.accounts.find(a=>a.currency==='USD');if(a)f.accountId.value=a.id;}syncTradeKindUI();nlUpdate(f,true,true);return;}
  if(act==='set-price'){const code=b.dataset.code;const p=mqOwn(db.prices,code);const current=mqPrice(code);
   const fixed=p&&p.override;
   openDlg('<h3>設定市價：'+(keyMarket(code)==='US'?'美股 ':'')+esc(keyCode(code))+' '+esc(stockName(code))+'</h3><form id="priceForm" data-code="'+esc(code)+'">'+mqInfo(code)+
@@ -910,7 +911,6 @@ document.addEventListener('change',e=>{
  if(t.closest('#tradeForm')){
   const f=$('#tradeForm');
   if(t.name==='noDebit'){syncTradeKindUI();return;}
-  if(t.name==='code'&&!f.name.value.trim())f.name.value=stockName(holdKey(f.market&&f.market.value==='US'?'US':'TW',f.market&&f.market.value==='US'?t.value.trim().toUpperCase():t.value.trim()));
   if(t.name==='unit'){$('#qtyLabel').textContent=t.value==='lot'?'張數':'股數';}
   if(t.name==='feeManual'&&!t.checked){f.fee.value='';}
   syncTradeKindUI(true);
@@ -973,7 +973,7 @@ document.addEventListener('submit',e=>{
   if(v.kind==='cashdiv'&&v.fee>v.amount)return showErr('#trErr','扣費不能大於股利金額');
   const now=new Date().toISOString();
   const old=id?db.trades.find(x=>x.id===id):null;
-  const rec={id:id||uid(),date:v.date,kind:v.kind,code:v.code,name:v.name||stockName(v.code),shares:v.kind==='cashdiv'?0:(us?r6(v.shares):Math.round(v.shares)),price:(v.kind==='buy'||v.kind==='sell')?v.price:0,amount:v.kind==='cashdiv'?r2(v.amount):0,fee,feeManual,tax,taxType:v.kind==='sell'?v.taxType:'normal',accountId:v.noDebit?'':(v.accountId||''),...(v.noDebit?{noDebit:true}:{}),note:v.note,example:false,createdAt:old?old.createdAt:now,updatedAt:now,...(us?{market:'US'}:{}),...(us&&fxNeeded(v)?{fxRate:v.fxRate}:{})};
+  const rec={id:id||uid(),date:v.date,kind:v.kind,code:v.code,name:v.name||nlSaved(v.market,v.code)||((f._nl&&f._nl.cleared)?'':nlLocal(v.market,v.code)),shares:v.kind==='cashdiv'?0:(us?r6(v.shares):Math.round(v.shares)),price:(v.kind==='buy'||v.kind==='sell')?v.price:0,amount:v.kind==='cashdiv'?r2(v.amount):0,fee,feeManual,tax,taxType:v.kind==='sell'?v.taxType:'normal',accountId:v.noDebit?'':(v.accountId||''),...(v.noDebit?{noDebit:true}:{}),note:v.note,example:false,createdAt:old?old.createdAt:now,updatedAt:now,...(us?{market:'US'}:{}),...(us&&fxNeeded(v)?{fxRate:v.fxRate}:{})};
   const next=old?db.trades.map(x=>x.id===id?rec:x):[...db.trades,rec];
   const errs=computeHoldings(next).errors;
   if(errs.length)return showErr('#trErr','持股不足：'+errs.map(x=>x.msg).join('；'));
@@ -1411,9 +1411,251 @@ async function mqFX(){
   session:String(row.d[6]||''),fetchedAt:Date.now()};
 }
 
+
+/* ---------- automatic stock names (local cache only) ---------- */
+const NL_KEY='finance-ledger.stock-names.v1';
+const NL_TTL=30*24*60*60*1000;
+const nlEmbedded="00400A\t主動國泰動能高息\n00401A\t主動摩根台灣鑫收\n00402A\t主動安聯美國科技\n00403A\t主動統一升級50\n00404A\t主動聯博動能50\n00405A\t主動富邦台灣龍耀\n00406A\t主動中信台灣收益\n00407A\t主動凱基台灣\n00408A\t主動第一金優股息\n00409A\t主動復華全球50\n00410A\t主動永豐科技趨勢\n00411A\t主動統一前沿科技\n00412A\t主動安聯亞半導體\n00413A\t主動玉山關鍵科技\n00415A\t主動群益核心50\n00416A\t主動台新臺灣中小\n00418A\t主動復華台灣新星\n00419A\t主動施羅德AI台股\n00420A\t主動野村亞洲科技\n00421A\t主動摩根日本鑫收\n00422A\t主動摩根歐洲鑫收\n00423A\t主動聯博全球高息\n00425A\t主動聯博未來龍頭\n0050\t元大台灣50\n0051\t元大中型100\n0052\t富邦科技\n0053\t元大科技市值\n0055\t元大MSCI金融\n0056\t元大高股息\n0057\t富邦摩台\n0061\t元大寶滬深\n006201\t元大富櫃50\n006203\t元大MSCI台灣\n006204\t永豐臺灣加權\n006205\t富邦上証\n006206\t元大上證50\n006207\t復華滬深\n006208\t富邦台50\n00625K\t富邦上証+R\n00631L\t元大台灣50正2\n00632R\t元大台灣50反1\n00633L\t富邦上証正2\n00634R\t富邦上証反1\n00635U\t期元大S&P黃金\n00636\t國泰中國A50\n00636K\t國泰中國A50+U\n00637L\t元大滬深300正2\n00638R\t元大滬深300反1\n00639\t富邦深100\n00640L\t富邦日本正2\n00641R\t富邦日本反1\n00642U\t期元大S&P石油\n00643\t群益深証中小\n00643K\t群益深証中小+R\n00645\t富邦日本\n00646\t元大S&P500\n00647L\t元大S&P500正2\n00648R\t元大S&P500反1\n00650L\t復華香港正2\n00651R\t復華香港反1\n00652\t富邦印度\n00653L\t富邦印度正2\n00654R\t富邦印度反1\n00655L\t國泰中國A50正2\n00656R\t國泰中國A50反1\n00657\t國泰日經225\n00657K\t國泰日經225+U\n00660\t元大歐洲50\n00661\t元大日經225\n00662\t富邦NASDAQ\n00663L\t國泰臺灣加權正2\n00664R\t國泰臺灣加權反1\n00665L\t富邦恒生國企正2\n00666R\t富邦恒生國企反1\n00668\t國泰美國道瓊\n00668K\t國泰美國道瓊+U\n00669R\t國泰美國道瓊反1\n00670L\t富邦NASDAQ正2\n00671R\t富邦NASDAQ反1\n00673R\t期元大S&P原油反1\n00674R\t期元大S&P黃金反1\n00675L\t富邦臺灣加權正2\n00676R\t富邦臺灣加權反1\n00678\t群益那斯達克生技\n00679B\t元大美債20年\n00680L\t元大美債20正2\n00681R\t元大美債20反1\n00682U\t期元大美元指數\n00683L\t期元大美元指正2\n00684R\t期元大美元指反1\n00685L\t群益臺灣加權正2\n00686R\t群益臺灣加權反1\n00687B\t國泰20年美債\n00687C\t國泰20年美債+櫃U\n00688L\t國泰20年美債正2\n00689R\t國泰20年美債反1\n00690\t兆豐藍籌30\n00692\t富邦公司治理\n00693U\t期街口S&P黃豆\n00694B\t富邦美債1-3\n00695B\t富邦美債7-10\n00696B\t富邦美債20年\n00697B\t元大美債7-10\n00700\t富邦恒生國企\n00701\t國泰股利精選30\n00702\t國泰標普低波高息\n00703\t台新MSCI中國\n00706L\t期元大S&P日圓正2\n00707R\t期元大S&P日圓反1\n00708L\t期元大S&P黃金正2\n00709\t富邦歐洲\n00710B\t復華彭博非投等債\n00711B\t復華彭博新興債\n00712\t復華富時不動產\n00713\t元大台灣高息低波\n00714\t群益道瓊美國地產\n00715L\t期街口布蘭特正2\n00717\t富邦美國特別股\n00719B\t元大美債1-3\n00720B\t元大投資級公司債\n00722B\t群益投資級電信債\n00723B\t群益投資級科技債\n00724B\t群益投資級金融債\n00725B\t國泰投資級公司債\n00726B\t國泰新興投等債\n00727B\t國泰優選非投等債\n00728\t第一金工業30\n00730\t富邦臺灣優質高息\n00731\t復華富時高息低波\n00733\t富邦臺灣中小\n00734B\t台新JPM新興債\n00735\t國泰臺韓科技\n00736\t國泰新興市場\n00737\t國泰AI機器人\n00738U\t期元大道瓊白銀\n00739\t元大MSCI A股\n00740B\t富邦全球投等債\n00741B\t富邦全球非投等債\n00746B\t富邦A級公司債\n00749B\t凱基新興債10+\n00750B\t凱基科技債10+\n00751B\t元大AAA至A公司債\n00752\t中信中國50\n00753L\t中信中國50正2\n00754B\t群益AAA-AA公司債\n00755B\t群益投資級公用債\n00756B\t群益投等新興公債\n00757\t統一FANG+\n00758B\t復華能源債\n00759B\t復華製藥債\n00760B\t復華新興企業債\n00761B\t國泰A級公司債\n00762\t元大全球AI\n00763U\t期街口道瓊銅\n00764B\t群益25年美債\n00768B\t復華20年美債\n00770\t國泰北美科技\n00771\t元大US高息特別股\n00772B\t中信高評級公司債\n00773B\t中信優先金融債\n00775B\t台新投等債15+\n00777B\t凱基AAA至A公司債\n00778B\t凱基金融債20+\n00779B\t凱基美債25+\n00780B\t國泰A級金融債\n00781B\t國泰A級科技債\n00782B\t國泰A級公用債\n00783\t富邦中証500\n00785B\t富邦金融投等債\n00786B\t元大10年IG銀行債\n00787B\t元大10年IG醫療債\n00788B\t元大10年IG電能債\n00789B\t復華公司債A3\n00791B\t復華信用債1-5\n00792B\t群益A級公司債\n00795B\t中信美國公債20年\n00799B\t國泰A級醫療債\n00830\t國泰費城半導體\n00834B\t第一金金融債10+\n00836B\t永豐10年A公司債\n00840B\t凱基IG精選15+\n00841B\t凱基AAA-AA公司債\n00842B\t台新美元銀行債\n00844B\t台新15年IG金融債\n00845B\t富邦新興投等債\n00846B\t富邦歐洲銀行債\n00848B\t中信新興亞洲債\n00849B\t中信EM主權債0-5\n00850\t元大臺灣ESG永續\n00851\t台新全球AI\n00852L\t國泰美國道瓊正2\n00853B\t統一美債10年Aa-A\n00856B\t永豐1-3年美公債\n00857B\t永豐20年美公債\n00858\t永豐美國500大\n00859B\t群益0-1年美債\n00860B\t群益1-5Y投資級債\n00861\t元大全球未來通訊\n00862B\t中信投資級公司債\n00863B\t中信全球電信債\n00864B\t中信美國公債0-1\n00865B\t國泰US短期公債\n00867B\t台新A-BBB電信債\n00870B\t元大15年EM主權債\n00875\t國泰網路資安\n00876\t元大全球5G\n00877\t復華中國5G\n00878\t國泰永續高股息\n00881\t國泰台灣科技龍頭\n00882\t中信中國高股息\n00884B\t中信低碳新興債\n00885\t富邦越南\n00886\t永豐美國科技\n00887\t永豐中國科技50大\n00888\t永豐台灣ESG\n00890B\t凱基ESG BBB債15+\n00891\t中信關鍵半導體\n00892\t富邦台灣半導體\n00893\t國泰智能電動車\n00894\t中信小資高價30\n00895\t富邦未來車\n00896\t中信綠能及電動車\n00897\t富邦基因免疫生技\n00898\t國泰基因免疫革命\n00899\tFT潔淨能源\n00900\t富邦特選高股息30\n00901\t永豐智能車供應鏈\n00902\t中信電池及儲能\n00903\t富邦元宇宙\n00904\t台新臺灣半導體30\n00905\tFT臺灣Smart\n00907\t永豐優息存股\n00908\t富邦入息REITs+\n00909\t國泰數位支付服務\n00910\t第一金太空衛星\n00911\t兆豐洲際半導體\n00912\t中信臺灣智慧50\n00913\t兆豐台灣晶圓製造\n00915\t凱基優選高股息30\n00916\t國泰全球品牌50\n00917\t中信特選金融\n00918\t大華優利高填息30\n00919\t群益台灣精選高息\n00920\t富邦ESG綠色電力\n00921\t兆豐龍頭等權重\n00922\t國泰台灣領袖50\n00923\t群益台ESG低碳50\n00924\t復華S&P500成長\n00926\t凱基全球菁英55\n00927\t群益半導體收益\n00928\t中信上櫃ESG 30\n00929\t復華台灣科技優息\n00930\t永豐ESG低碳高息\n00931B\t統一美債20年\n00932\t兆豐永續高息等權\n00933B\t國泰10Y+金融債\n00934\t中信成長高股息\n00935\t野村臺灣新科技50\n00936\t台新永續高息中小\n00937B\t群益ESG投等債20+\n00938\t凱基優選30\n00939\t統一台灣高息動能\n00940\t元大台灣價值高息\n00941\t中信上游半導體\n00942B\t台新美A公司債20+\n00943\t兆豐電子高息等權\n00944\t野村趨勢動能高息\n00945B\t凱基美國非投等債\n00946\t群益科技高息成長\n00947\t台新臺灣IC設計\n00948B\t中信優息投資級債\n00949\t復華日本龍頭\n00950B\t凱基A級公司債\n00951\t台新日本半導體\n00952\t凱基台灣AI50\n00953B\t群益優選非投等債\n00954\t中信日本半導體\n00955\t中信日本商社\n00956\t中信日經高股息\n00957B\t兆豐US優選投等債\n00958B\t永豐ESG銀行債15+\n00959B\t大華投等美債15Y+\n00960\t野村全球航運龍頭\n00961\tFT臺灣永續高息\n00962\t台新AI優息動能\n00963\t中信全球高股息\n00964\t中信亞太高股息\n00965\t元大航太防衛科技\n00966B\t統一ESG投等債15+\n00967B\t元大優息美債\n00968B\t元大優息投等債\n00969B\t元大零息超長美債\n00970B\t台新BBB投等債20+\n00971\t野村美國研發龍頭\n00972\t野村日本動能高息\n009800\t中信NASDAQ\n009801\t中信美國創新科技\n009802\t富邦旗艦50\n009803\t玉山市值動能50\n009804\t聯邦台精彩50\n009805\t台新美國電力基建\n009806\t台新標普500\n009807\t台新標普科技精選\n009808\t華南永昌優選50\n009809\t富邦淨零ESG50\n00980A\t主動野村臺灣優選\n00980B\t台新特選IG債10+\n00980D\t主動聯博投等入息\n00980T\t平衡凱基美國TOP\n009810\t玉山全球藍籌100\n009811\t統一美國50\n009812\t野村日本東證\n009813\t貝萊德標普卓越50\n009814\t富邦標普500\n009815\t大華美國MAG7+\n009816\t凱基台灣TOP50\n009817\t國泰日本不動產\n009818\t華南永昌NASDAQxT\n009819\t中信數據及電力\n00981A\t主動統一台股增長\n00981B\t第一金優選非投債\n00981D\t主動中信非投等債\n00981T\t平衡凱基雙核收息\n009820\t元大納斯達克精選\n009821\t野村稀土關鍵資源\n009822\t華南永昌未來金融\n009823\t群益S&P500\n009824\t群益美國科技巨頭\n009825\t聯邦美國金融創新\n009826\t貝萊德世界股票\n009827\t玉山未來全球算力\n009828\t中信台日韓PCB\n009829\t大華韓國KOSPI50\n00982A\t主動群益台灣強棒\n00982B\tFT投資級債20+\n00982D\t主動富邦動態入息\n00982T\t平衡兆豐台美動能\n009830\t中信金屬及礦業\n009831\tFT核心AI電力算力\n009832\t兆豐美國黃金\n009833\t野村韓國科技30\n009834\t貝萊德世界黃金\n009835\t貝萊德世界礦業\n009836\t華南永昌娛樂科技\n00983A\t主動中信ARK創新\n00983B\t大華優利美公債20\n00983D\t主動富邦複合收益\n00984A\t主動安聯台灣高息\n00984B\t大華優利美A債15\n00984D\t主動聯博全球非投\n00985A\t主動野村台灣50\n00985B\t群益ESG投等債0-5\n00985D\t主動貝萊德優投等\n00986A\t主動台新龍頭成長\n00986D\t主動復華金融債息\n00987A\t主動台新優勢成長\n00987B\t野村10+澳洲公債\n00987D\t主動統一美債量化\n00988A\t主動統一全球創新\n00988B\t玉山嚴選非投債\n00989A\t主動摩根美國科技\n00989B\t台新美國非投等債\n00990A\t主動元大AI新經濟\n00990B\t國泰收益非投等債\n00991A\t主動復華未來50\n00991B\t貝萊德A級公司債\n00992A\t主動群益科技創新\n00992B\t街口優息非投債\n00993A\t主動安聯台灣\n00993B\t匯理A級公司債\n00994A\t主動第一金台股優\n00995A\t主動中信台灣卓越\n00996A\t主動兆豐台灣豐收\n00997A\t主動群益美國增長\n00998A\t主動復華金融股息\n00999A\t主動野村臺灣高息\n020000\t富邦特選蘋果N\n020001\t富邦存股雙十N\n020011\t統一微波高息20N\n020012\t富邦行動通訊N\n020020\t元大台股領航N\n020025\t統一亞洲半導體N\n020028\t元大特選電動車N\n020029\t元大ESG高股息N\n020030\t統一智慧電動車N\n020031\t統一IC設計臺灣N\n020032\t元大綠能N\n020033\t統一恒生科期N\n020034\t元大IC設計N\n020035\t元大上櫃ESG高息N\n020036\t元大金融配息N\n020037\t元大金融高股息N\n020038\t元大ESG配息N\n020041\t兆豐半導體氣候N\n1101\t台泥\n1101B\t台泥乙特\n1102\t亞泥\n1103\t嘉泥\n1104\t環泥\n1108\t幸福\n1109\t信大\n1110\t東泥\n1201\t味全\n1203\t味王\n1210\t大成\n1213\t大飲\n1215\t卜蜂\n1216\t統一\n1217\t愛之味\n1218\t泰山\n1219\t福壽\n1220\t台榮\n1225\t福懋油\n1227\t佳格\n1229\t聯華\n1231\t聯華食\n1232\t大統益\n1233\t天仁\n1234\t黑松\n1235\t興泰\n1236\t宏亞\n1240\t茂生農經\n1256\t鮮活果汁-KY\n1259\t安心\n1264\t德麥\n1268\t漢來美食\n1294\t漢田生技\n1295\t生合\n1301\t台塑\n1303\t南亞\n1304\t台聚\n1305\t華夏\n1307\t三芳\n1308\t亞聚\n1309\t台達化\n1310\t台苯\n1312\t國喬\n1312A\t國喬特\n1313\t聯成\n1314\t中石化\n1315\t達新\n1316\t上曜\n1319\t東陽\n1321\t大洋\n1323\t永裕\n1324\t地球\n1325\t恆大\n1326\t台化\n1336\t台翰\n1337\t再生-KY\n1338\t廣華-KY\n1339\t昭輝\n1340\t勝悅-KY\n1341\t富林-KY\n1342\t八貫\n1402\t遠東新\n1409\t新纖\n1410\t南染\n1413\t宏洲\n1414\t東和\n1416\t廣豐\n1417\t嘉裕\n1418\t東華\n1419\t新紡\n1423\t利華\n1432\t大魯閣\n1434\t福懋\n1435\t中福\n1436\t華友聯\n1437\t勤益控\n1438\t三地開發\n1439\t雋揚\n1440\t南紡\n1441\t大東\n1442\t名軒\n1443\t立益物流\n1444\t力麗\n1445\t大宇\n1446\t宏和\n1447\t力鵬\n1449\t佳和\n1451\t年興\n1452\t宏益\n1453\t大將\n1454\t台富\n1455\t集盛\n1456\t怡華\n1457\t宜進\n1459\t聯發\n1460\t宏遠\n1463\t強盛新\n1464\t得力\n1465\t偉全\n1466\t聚隆\n1467\t南緯\n1468\t昶和\n1470\t大統新創\n1471\t首利\n1472\t三洋實業\n1473\t台南\n1474\t弘裕\n1475\t業旺\n1476\t儒鴻\n1477\t聚陽\n1503\t士電\n1504\t東元\n1506\t正道\n1512\t瑞利\n1513\t中興電\n1514\t亞力\n1515\t力山\n1516\t川飛\n1517\t利奇\n1519\t華城\n1521\t大億\n1522\t堤維西\n1524\t耿鼎\n1525\t江申\n1526\t日馳\n1527\t鑽全\n1528\t恩德\n1529\t樂事綠能\n1530\t亞崴\n1531\t高林股\n1532\t勤美\n1533\t車王電\n1535\t中宇\n1536\t和大\n1537\t廣隆\n1538\t正峰\n1539\t巨庭\n1540\t喬福\n1541\t錩泰\n1558\t伸興\n1560\t中砂\n1563\t巧新\n1565\t精華\n1568\t倉佑\n1569\t濱川\n1570\t力肯\n1580\t新麥\n1582\t信錦\n1583\t程泰\n1584\t精剛\n1586\t和勤\n1587\t吉茂\n1590\t亞德客-KY\n1591\t駿吉-KY\n1593\t祺驊\n1595\t川寶\n1597\t直得\n1598\t岱宇\n1599\t宏佳騰\n1603\t華電\n1604\t聲寶\n1605\t華新\n1608\t華榮\n1609\t大亞\n1611\t中電\n1612\t宏泰\n1614\t三洋電\n1615\t大山\n1616\t億泰\n1617\t榮星\n1618\t合機\n1623\t大東電\n1626\t艾美特-KY\n1702\t南僑\n1707\t葡萄王\n1708\t東鹼\n1709\t和益\n1710\t東聯\n1711\t永光\n1712\t興農\n1713\t國化\n1714\t和桐\n1717\t長興\n1718\t中纖\n1720\t生達\n1721\t國慶科技\n1722\t台肥\n1723\t中碳\n1725\t元禎\n1726\t永記\n1727\t中華化\n1730\t花仙子\n1731\t美吾華\n1732\t毛寶\n1733\t五鼎\n1734\t杏輝\n1735\t日勝化\n1736\t喬山\n1737\t臺鹽\n1742\t台蠟\n1752\t南光\n1760\t寶齡富錦\n1762\t中化生\n1773\t勝一\n1776\t展宇\n1777\t生泰\n1780\t立弘\n1781\t合世\n1783\t和康生\n1784\t訊聯\n1785\t光洋科\n1786\t科妍\n1788\t杏昌\n1789\t神隆\n1795\t美時\n1796\t金穎生技\n1799\t易威\n1802\t台玻\n1805\t寶徠\n1806\t冠軍\n1808\t潤隆\n1809\t中釉\n1810\t和成\n1813\t寶利徠\n1815\t富喬\n1817\t凱撒衛\n1903\t士紙\n1904\t正隆\n1905\t華紙\n1906\t寶隆\n1907\t永豐餘\n1909\t榮成\n2002\t中鋼\n2002A\t中鋼特\n2006\t東和鋼鐵\n2007\t燁興\n2008\t高興昌\n2009\t第一銅\n2010\t春源\n2012\t春雨\n2013\t中鋼構\n2014\t中鴻\n2015\t豐興\n2017\t官田鋼\n2020\t美亞\n2022\t聚亨\n2023\t燁輝\n2024\t志聯\n2025\t千興\n2027\t大成鋼\n2028\t威致\n2029\t盛餘\n2030\t彰源\n2031\t新光鋼\n2032\t新鋼\n2033\t佳大\n2034\t允強\n2035\t唐榮\n2038\t海光\n2049\t上銀\n2059\t川湖\n2061\t風青\n2062\t橋椿\n2063\t世鎧\n2064\t晉椿\n2065\t世豐\n2066\t世德\n2067\t嘉鋼\n2069\t運錩\n2070\t精湛\n2072\t世紀能源\n2073\t雄順\n2101\t南港\n2102\t泰豐\n2103\t台橡\n2104\t國際中橡\n2105\t正新\n2106\t建大\n2107\t厚生\n2108\t南帝\n2109\t華豐\n2114\t鑫永銓\n2115\t六暉-KY\n2201\t裕隆\n2204\t中華\n2206\t三陽工業\n2207\t和泰車\n2208\t台船\n2211\t長榮鋼\n2221\t大甲\n2227\t裕日車\n2228\t劍麟\n2230\t泰茂\n2231\t為升\n2233\t宇隆\n2235\t謚源\n2236\t百達-KY\n2237\t華德動能-創\n2239\t英利-KY\n2241\t艾姆勒\n2243\t宏旭-KY\n2247\t汎德永業\n2248\t華勝-KY\n2249\t湧盛\n2250\tIKKA-KY\n2254\t巨鎧精密-創\n2258\t鴻華先進-創\n2301\t光寶科\n2302\t麗正\n2303\t聯電\n2305\t全友\n2308\t台達電\n2312\t金寶\n2313\t華通\n2316\t楠梓電\n2317\t鴻海\n2321\t東訊\n2323\t中環\n2324\t仁寶\n2327\t國巨*\n2328\t廣宇\n2329\t華泰\n2330\t台積電\n2331\t精英\n2332\t友訊\n2337\t旺宏\n2338\t光罩\n2340\t台亞\n2342\t茂矽\n2344\t華邦電\n2345\t智邦\n2347\t聯強\n2348\t海悅\n2348A\t海悅甲特\n2349\t錸德\n2351\t順德\n2352\t佳世達\n2353\t宏碁\n2354\t鴻準\n2355\t敬鵬\n2356\t英業達\n2357\t華碩\n2359\t所羅門\n2360\t致茂\n2362\t藍天\n2363\t矽統\n2364\t倫飛\n2365\t昆盈\n2367\t燿華\n2368\t金像電\n2369\t菱生\n2371\t大同\n2373\t震旦行\n2374\t佳能\n2375\t凱美\n2376\t技嘉\n2377\t微星\n2379\t瑞昱\n2380\t虹光\n2382\t廣達\n2383\t台光電\n2385\t群光\n2387\t精元\n2388\t威盛\n2390\t云辰\n2392\t正崴\n2393\t億光\n2395\t研華\n2397\t友通\n2399\t映泰\n2401\t凌陽\n2402\t毅嘉\n2404\t漢唐\n2405\t輔信\n2406\t國碩\n2408\t南亞科\n2409\t友達\n2412\t中華電\n2413\t環科\n2414\t精技\n2415\t錩新\n2417\t圓剛\n2419\t仲琦\n2420\t新巨\n2421\t建準\n2423\t固緯\n2424\t隴華\n2425\t承啟\n2426\t鼎元\n2427\t三商電\n2428\t興勤\n2429\t銘旺科\n2430\t燦坤\n2431\t聯昌\n2432\t倚天酷碁-創\n2433\t互盛電\n2434\t統懋\n2436\t偉詮電\n2438\t翔耀\n2439\t美律\n2440\t太空梭\n2441\t超豐\n2442\t新美齊\n2444\t兆勁\n2449\t京元電子\n2450\t神腦\n2451\t創見\n2453\t凌群\n2454\t聯發科\n2455\t全新\n2457\t飛宏\n2458\t義隆\n2459\t敦吉\n2460\t建通\n2461\t光群雷\n2462\t良得電\n2464\t盟立\n2465\t麗臺\n2466\t冠西電\n2467\t志聖\n2468\t華經\n2471\t資通\n2472\t立隆電\n2474\t可成\n2476\t鉅祥\n2477\t美隆電\n2478\t大毅\n2480\t敦陽科\n2481\t強茂\n2482\t連宇\n2483\t百容\n2484\t希華\n2485\t兆赫\n2486\t一詮\n2488\t漢平\n2489\t瑞軒\n2491\t吉祥全\n2492\t華新科\n2493\t揚博\n2495\t普安\n2496\t卓越\n2497\t怡利電\n2498\t宏達電\n2501\t國建\n2504\t國產\n2505\t國揚\n2506\t太設\n2509\t全坤建\n2511\t太子\n2514\t龍邦\n2515\t中工\n2516\t新建\n2520\t冠德\n2524\t京城\n2527\t宏璟\n2528\t皇普\n2530\t華建\n2534\t宏盛\n2535\t達欣工\n2536\t宏普\n2537\t聯上發\n2538\t基泰\n2539\t櫻花建\n2540\t愛山林\n2542\t興富發\n2543\t皇昌\n2545\t皇翔\n2546\t根基\n2547\t日勝生\n2548\t華固\n2596\t綠意\n2597\t潤弘\n2601\t益航\n2603\t長榮\n2605\t新興\n2606\t裕民\n2607\t榮運\n2608\t嘉里大榮\n2609\t陽明\n2610\t華航\n2611\t志信\n2612\t中航\n2613\t中櫃\n2614\t東森\n2615\t萬海\n2616\t山隆\n2617\t台航\n2618\t長榮航\n2630\t亞航\n2633\t台灣高鐵\n2634\t漢翔\n2636\t台驊控股\n2637\t慧洋-KY\n2640\t大車隊\n2641\t正德\n2642\t宅配通\n2643\t捷迅\n2645\t長榮航太\n2646\t星宇航空\n2701\t萬企\n2702\t華園\n2704\t國賓\n2705\t六福\n2706\t第一店\n2707\t晶華\n2712\t遠雄來\n2718\t全心投控\n2719\t燦星旅\n2722\t夏都\n2723\t美食-KY\n2724\t藝舍-KY\n2726\t雅茗-KY\n2727\t王品\n2729\t瓦城\n2731\t雄獅\n2732\t六角\n2734\t易飛網\n2736\t富野\n2739\t寒舍\n2740\t華軒\n2743\t山富\n2745\t五福\n2748\t雲品\n2751\t王座\n2752\t豆府\n2753\t八方雲集\n2754\t亞洲藏壽司\n2755\t揚秦\n2756\t聯發國際\n2762\t世界健身-KY\n2801\t彰銀\n2812\t台中銀\n2816\t旺旺保\n2820\t華票\n2832\t台產\n2834\t臺企銀\n2836\t高雄銀\n2836A\t高雄銀甲特\n2838\t聯邦銀\n2838A\t聯邦銀甲特\n2845\t遠東銀\n2849\t安泰銀\n2850\t新產\n2851\t中再保\n2852\t第一保\n2855\t統一證\n2880\t華南金\n2881\t富邦金\n2881A\t富邦特\n2881B\t富邦金乙特\n2881C\t富邦金丙特\n2882\t國泰金\n2882A\t國泰特\n2882B\t國泰金乙特\n2883\t凱基金\n2883B\t凱基金乙特\n2884\t玉山金\n2885\t元大金\n2886\t兆豐金\n2887\t台新新光金\n2887E\t台新新光戊特一\n2887F\t台新新光戊特二\n2887G\t台新新光庚特一\n2887H\t台新新光庚特二\n2887I\t台新新光辛特\n2889\t國票金\n2890\t永豐金\n2891\t中信金\n2891B\t中信金乙特\n2891C\t中信金丙特\n2892\t第一金\n2897\t王道銀行\n2897B\t王道銀乙特\n2901\t欣欣\n2903\t遠百\n2904\t匯僑\n2905\t三商\n2906\t高林\n2908\t特力\n2910\t統領\n2911\t麗嬰房\n2912\t統一超\n2913\t農林\n2915\t潤泰全\n2916\t滿心\n2923\t鼎固-KY\n2924\t宏太-KY\n2926\t誠品生活\n2929\t淘帝-KY\n2937\t集雅社\n2938\t床的世界\n2939\t永邑-KY\n2941\t米斯特\n2945\t三商家購\n2947\t振宇五金\n2948\t寶陞\n2949\t欣新網\n3002\t歐格\n3003\t健和興\n3004\t豐達科\n3005\t神基\n3006\t晶豪科\n3008\t大立光\n3010\t華立\n3011\t今皓\n3013\t晟銘電\n3014\t聯陽\n3015\t全漢\n3016\t嘉晶\n3017\t奇鋐\n3018\t隆銘綠能\n3019\t亞光\n3021\t鴻名\n3022\t威強電\n3023\t信邦\n3024\t憶聲\n3025\t星通\n3026\t禾伸堂\n3027\t盛達\n3028\t增你強\n3029\t零壹\n3030\t德律\n3031\t佰鴻\n3032\t偉訓\n3033\t威健\n3034\t聯詠\n3035\t智原\n3036\t文曄\n3037\t欣興\n3038\t全台\n3040\t遠見\n3041\t揚智\n3042\t晶技\n3043\t科風\n3044\t健鼎\n3045\t台灣大\n3046\t建碁\n3047\t訊舟\n3048\t益登\n3049\t精金\n3050\t鈺德\n3051\t力特\n3052\t夆典\n3054\t立萬利\n3055\t蔚華科\n3056\t富華新\n3057\t喬鼎\n3058\t立德\n3059\t華晶科\n3060\t銘異\n3062\t建漢\n3064\t泰偉\n3066\t李洲\n3067\t全域\n3071\t協禧\n3073\t天方能源\n3078\t僑威\n3081\t聯亞\n3083\t網龍\n3085\t新零售\n3086\t華義*\n3088\t艾訊\n3090\t日電貿\n3092\t鴻碩\n3093\t港建*\n3094\t聯傑\n3095\t及成\n3105\t穩懋\n3114\t好德\n3115\t富榮綱\n3118\t進階\n3122\t笙泉\n3128\t昇銳\n3130\t一零四\n3131\t弘塑\n3135\t凌航\n3138\t耀登\n3141\t晶宏\n3147\t大綜\n3149\t正達\n3150\t鈺寶-創\n3152\t璟德\n3158\t嘉實\n3162\t精確\n3163\t波若威\n3164\t景岳\n3167\t大量\n3168\t眾福科\n3169\t亞信\n3171\t炎洲流通\n3176\t基亞\n3178\t公準\n3188\t鑫龍騰\n3189\t景碩\n3191\t雲嘉南\n3205\t佰研\n3206\t志豐\n3207\t耀勝\n3209\t全科\n3211\t順達\n3213\t茂訊\n3217\t優群\n3218\t大學光\n3219\t倚強科\n3221\t台嘉碩\n3224\t三顧\n3226\t龍鋒\n3227\t原相\n3228\t金麗科\n3229\t晟鈦\n3230\t錦明\n3231\t緯創\n3232\t昱捷\n3234\t光環\n3236\t千如\n3252\t海灣\n3257\t虹冠電\n3259\t鑫創\n3260\t威剛\n3264\t欣銓\n3265\t台星科\n3266\t昇陽\n3268\t海德威\n3272\t東碩\n3276\t宇環\n3284\t太普高\n3285\t微端\n3287\t廣寰科\n3288\t點晶\n3289\t宜特\n3290\t東浦\n3293\t鈊象\n3294\t英濟\n3296\t勝德\n3297\t杭特\n3303\t岱稜\n3305\t昇貿\n3306\t鼎天\n3308\t聯德\n3310\t佳穎\n3311\t閎暉\n3312\t弘憶股\n3313\t斐成\n3317\t尼克森\n3321\t同泰\n3322\t建舜電\n3323\t加百裕\n3324\t雙鴻\n3325\t旭品\n3332\t幸康\n3338\t泰碩\n3339\t泰谷\n3346\t麗清\n3349\t寶德\n3354\t律勝\n3356\t奇偶\n3357\t臺慶科\n3360\t尚立\n3362\t先進光\n3363\t上詮\n3372\t典範\n3373\t熱映\n3374\t精材\n3376\t新日興\n3379\t彬台\n3380\t明泰\n3388\t崇越電\n3390\t旭軟\n3402\t漢科\n3406\t玉晶光\n3413\t京鼎\n3416\t融程電\n3419\t譁裕\n3430\t奇鈦科\n3432\t台端\n3434\t哲固\n3437\t榮創\n3438\t類比科\n3441\t聯一光\n3443\t創意\n3444\t利機\n3447\t展達\n3450\t聯鈞\n3455\t由田\n3465\t進泰電子\n3466\t德晉\n3467\t台灣精材\n3479\t安勤\n3481\t群創\n3483\t力致\n3484\t崧騰\n3485\t敘豐\n3489\t森寶\n3490\t單井\n3491\t昇達科\n3492\t長盛\n3494\t誠研\n3498\t陽程\n3499\t環天科\n3501\t維熹\n3504\t揚明光\n3508\t位速\n3511\t矽瑪\n3512\t皇龍\n3515\t華擎\n3516\t亞帝歐\n3518\t柏騰\n3520\t華盈\n3521\t台鋼建設\n3522\t御嵿\n3523\t迎輝\n3526\t凡甲\n3527\t聚積\n3528\t安馳\n3529\t力旺\n3530\t晶相光\n3531\t先益\n3532\t台勝科\n3533\t嘉澤\n3535\t晶彩科\n3537\t堡達\n3540\t曜越\n3541\t西柏\n3543\t州巧\n3545\t敦泰\n3546\t宇峻\n3548\t兆利\n3550\t聯穎\n3551\t世禾\n3552\t同致\n3555\t博士旺\n3556\t禾瑞亞\n3557\t嘉威\n3558\t神準\n3563\t牧德\n3564\t其陽\n3567\t逸昌\n3570\t大塚\n3576\t聯合再生\n3577\t泓格\n3580\t友威科\n3581\t博磊\n3583\t辛耘\n3587\t閎康\n3588\t通嘉\n3591\t艾笛森\n3592\t瑞鼎\n3593\t力銘\n3594\t磐儀\n3596\t智易\n3597\t映興\n3605\t宏致\n3607\t谷崧\n3609\t三一東林\n3611\t鼎翰\n3615\t安可\n3617\t碩天\n3622\t洋華\n3623\t富晶通\n3624\t光頡\n3625\t西勝\n3628\t盈正\n3629\t地心引力\n3630\t新鉅科\n3631\t晟楠\n3632\t研勤\n3645\t達邁\n3646\t艾恩特\n3652\t精聯\n3653\t健策\n3661\t世芯-KY\n3663\t鑫科\n3664\t安瑞-KY\n3665\t貿聯-KY\n3666\t光耀\n3669\t圓展\n3672\t康聯訊\n3673\tTPK-KY\n3675\t德微\n3679\t新至陞\n3680\t家登\n3684\t榮昌\n3685\t元創精密\n3686\t達能\n3687\t歐買尬\n3689\t湧德\n3691\t碩禾\n3693\t營邦\n3694\t海華\n3701\t大眾控\n3702\t大聯大\n3703\t欣陸\n3704\t合勤控\n3705\t永信\n3706\t神達\n3707\t漢磊\n3708\t上緯控股\n3709\t鑫聯大投控\n3710\t連展投控\n3711\t日月光投控\n3712\t永崴投控\n3713\t新晶投控\n3714\t富采\n3715\t定穎投控\n3716\t中化控股\n3717\t聯嘉投控\n3718\t中光電投控\n4102\t永日\n4104\t佳醫\n4105\t東洋\n4106\t雃博\n4107\t邦特\n4108\t懷特\n4109\t加捷生醫\n4111\t濟生\n4113\t聯上\n4114\t健喬\n4116\t明基醫\n4119\t旭富\n4120\t友華\n4121\t優盛\n4123\t晟德\n4126\t太醫\n4127\t天良\n4128\t中天\n4129\t聯合\n4131\t浩泰\n4133\t亞諾法\n4137\t麗豐-KY\n4138\t曜亞\n4139\t馬光-KY\n4142\t國光生\n4147\t中裕\n4148\t全宇生技-KY\n4153\t鈺緯\n4154\t樂威科-KY\n4155\t訊映\n4157\t太景*-KY\n4160\t訊聯基因\n4161\t聿新科\n4162\t智擎\n4163\t鐿鈦\n4164\t承業醫\n4166\t友霖\n4167\t松瑞藥\n4168\t醣聯\n4169\t泰宗\n4171\t瑞基\n4173\t久裕\n4174\t浩鼎\n4175\t杏一\n4178\t永笙-KY\n4183\t福永生技\n4188\t安克\n4190\t佐登-KY\n4192\t杏國\n4195\t基米-創\n4198\t欣大健康\n4205\t中華食\n4207\t環泰\n4303\t信立\n4304\t勝昱\n4305\t世坤\n4306\t炎洲\n4401\t東隆興\n4402\t郡都開發\n4406\t新昕纖\n4413\t飛寶企業\n4414\t如興\n4416\t三圓\n4417\t金洲\n4419\t皇家美食\n4420\t光明\n4426\t利勤\n4430\t耀億\n4432\t銘旺實\n4433\t興采\n4438\t廣越\n4439\t冠星-KY\n4440\t宜新實業\n4441\t振大環球\n4442\t竣邦-KY\n4502\t健信\n4503\t金雨\n4506\t崇友\n4510\t高鋒\n4513\t福裕\n4523\t永彰\n4526\t東台\n4527\t方土霖\n4528\t江興鍛\n4529\t淳紳\n4530\t天意能創\n4532\t瑞智\n4533\t協易機\n4534\t慶騰\n4535\t至興\n4536\t拓凱\n4538\t大詠城\n4540\t全球傳動\n4541\t晟田\n4542\t科嶠\n4543\t萬在\n4545\t銘鈺\n4549\t桓達\n4550\t長佳\n4551\t智伸科\n4552\t力達-KY\n4554\t橙的\n4555\t氣立\n4556\t旭然\n4557\t永新-KY\n4558\t寶緯\n4560\t強信-KY\n4561\t健椿\n4562\t穎漢\n4563\t百德\n4564\t元翎\n4565\t宏偉\n4566\t時碩工業\n4568\t科際精密\n4569\t六方科-KY\n4571\t鈞興-KY\n4572\t駐龍\n4576\t大銀微系統\n4577\t達航科技\n4580\t捷流閥業\n4581\t光隆精密-KY\n4582\t聚恆-創\n4583\t台灣精銳\n4584\t君帆\n4585\t達明\n4588\t玖鼎電力\n4590\t富田-創\n4609\t唐鋒\n4702\t中美實\n4706\t大恭\n4707\t磐亞\n4711\t永純\n4714\t永捷\n4716\t大立\n4720\t德淵\n4721\t美琪瑪\n4722\t國精化\n4726\t永昕\n4728\t雙美\n4729\t熒茂\n4735\t豪展\n4736\t泰博\n4737\t華廣\n4739\t康普\n4741\t泓瀚\n4743\t合一\n4744\t皇將\n4745\t合富-KY\n4746\t台耀\n4747\t強生*\n4749\t新應材\n4754\t國碳科\n4755\t三福化\n4760\t勤凱\n4763\t材料*-KY\n4764\t雙鍵\n4766\t南寶\n4767\t誠泰科技\n4768\t晶呈科技\n4770\t上品\n4771\t望隼\n4772\t台特化\n4806\t桂田文創\n4807\t日成-KY\n4903\t聯光通\n4904\t遠傳\n4905\t台聯電\n4906\t正文\n4907\t富宇\n4908\t前鼎\n4909\t新復興\n4911\t德英\n4912\t聯德控股-KY\n4915\t致伸\n4916\t事欣科\n4919\t新唐\n4923\t力士\n4924\t欣厚-KY\n4927\t泰鼎-KY\n4930\t燦星網\n4931\t新盛力\n4933\t友輝\n4934\t太極\n4935\t茂林-KY\n4938\t和碩\n4939\t亞電\n4942\t嘉彰\n4943\t康控-KY\n4946\t辣椒\n4949\t有成精密\n4950\t金耘國際\n4951\t精拓科\n4952\t凌通\n4953\t緯致\n4956\t光鋐\n4958\t臻鼎-KY\n4960\t誠美材\n4961\t天鈺\n4966\t譜瑞-KY\n4967\t十銓\n4968\t立積\n4971\tIET-KY\n4972\t湯石照明\n4973\t廣穎\n4974\t亞泰\n4976\t佳凌\n4977\t眾達-KY\n4979\t華星光\n4989\t榮科\n4991\t環宇-KY\n4994\t傳奇\n4995\t晶達\n4999\t鑫禾\n5007\t三星\n5009\t榮剛\n5011\t久陽\n5013\t強新\n5014\t建錩\n5015\t華祺\n5016\t松和\n5201\t凱衛\n5202\t力新\n5203\t訊連\n5205\t中茂\n5206\t坤悅\n5209\t新鼎\n5210\t寶碩\n5211\t蒙恬\n5212\t凌網\n5213\t亞昕\n5215\t科嘉-KY\n5220\t萬達光電\n5222\t全訊\n5223\t安力-KY\n5225\t東科-KY\n5227\t立凱-KY\n5228\t鈺鎧\n5230\t雷笛克光學\n5234\t達興材料\n5236\t凌陽創新\n5243\t乙盛-KY\n5244\t弘凱\n5245\t智晶\n5251\t天鉞電\n5258\t虹堡\n5263\t智崴\n5269\t祥碩\n5272\t笙科\n5274\t信驊\n5276\t達輝-KY\n5278\t尚凡*\n5283\t禾聯碩\n5284\tjpp-KY\n5285\t界霖\n5287\t數字\n5288\t豐祥-KY\n5289\t宜鼎\n5291\t邑昇\n5292\t華懋\n5299\t杰力\n5301\t寶得利\n5302\t太欣\n5306\t桂盟\n5309\t系統電\n5310\t天剛\n5312\t寶島科\n5314\t世紀*\n5315\t光聯\n5321\t美而快\n5324\t士開\n5328\t華容\n5340\t建榮\n5344\t立衛\n5345\t馥鴻\n5347\t世界\n5348\t正能量智能\n5351\t鈺創\n5353\t台林\n5355\t佳總\n5356\t協益\n5364\t力麗店\n5381\t光譜\n5386\t青雲\n5388\t中磊\n5392\t能率\n5398\t慕康生醫\n5403\t中菲\n5410\t國眾\n5425\t台半\n5426\t振發\n5432\t新門\n5434\t崇越\n5438\t東友\n5439\t高技\n5443\t均豪\n5450\t南良\n5452\t佶優\n5455\t昇益\n5457\t宣德\n5460\t同協\n5464\t霖宏\n5465\t富驊\n5468\t凱鈺\n5469\t瀚宇博\n5471\t松翰\n5474\t聰泰\n5475\t德宏\n5478\t智冠\n5481\t新華\n5483\t中美晶\n5484\t慧友\n5487\t通泰\n5488\t松普\n5489\t彩富\n5490\t同亨\n5493\t三聯\n5498\t凱崴\n5508\t永信建\n5511\t德昌\n5512\t力麒\n5514\t三豐\n5515\t建國\n5516\t雙喜\n5519\t隆大\n5520\t力泰\n5521\t工信\n5522\t遠雄\n5523\t豐謙\n5525\t順天\n5529\t鉅陞\n5530\t龍巖\n5531\t鄉林\n5533\t皇鼎\n5534\t長虹\n5536\t聖暉*\n5538\t東明-KY\n5543\t桓鼎-KY\n5546\t永固-KY\n5547\t久舜\n5548\t安倉\n5601\t台聯櫃\n5603\t陸海\n5604\t中連\n5607\t遠雄港\n5608\t四維航\n5609\t中菲行\n5701\t劍湖山\n5703\t亞都\n5704\t老爺知\n5706\t鳳凰\n5864\t致和證\n5871\t中租-KY\n5871A\t中租-KY甲特\n5876\t上海商銀\n5878\t台名\n5880\t合庫金\n5902\t德記\n5903\t全家\n5904\t寶雅*\n5905\t南仁湖\n5906\t台南-KY\n5907\t大洋-KY\n6005\t群益證\n6015\t宏遠證\n6016\t康和證\n6020\t大展證\n6021\t美好證\n6023\t元大期\n6024\t群益期\n6026\t福邦證\n6028\t公勝保經\n6101\t寬魚國際\n6103\t合邦\n6104\t創惟\n6108\t競國\n6109\t亞元\n6111\t光聚晶電\n6112\t邁達特\n6113\t亞矽\n6114\t久威\n6115\t鎰勝\n6116\t彩晶\n6117\t迎廣\n6118\t建達\n6120\t達運\n6121\t新普\n6122\t擎邦\n6123\t上奇\n6124\t業強\n6125\t廣運\n6126\t信音\n6127\t九豪\n6128\t上福\n6129\t普誠\n6130\t上亞科技\n6133\t金橋\n6134\t萬旭\n6136\t富爾特\n6138\t茂達\n6139\t亞翔\n6140\t訊達\n6141\t柏承\n6142\t友勁\n6143\t振曜\n6144\t得利影\n6146\t耕興\n6147\t頎邦\n6148\t驊宏資\n6150\t撼訊\n6151\t晉倫\n6152\t百一\n6153\t嘉聯益\n6154\t順發\n6155\t鈞寶\n6156\t松上\n6158\t禾昌\n6160\t欣技\n6161\t捷波\n6163\t華電網\n6164\t華興\n6165\t浪凡\n6166\t凌華\n6167\t久正\n6168\t宏齊\n6169\t昱泉\n6170\t統振\n6171\t大城地產\n6173\t信昌電\n6174\t安碁\n6175\t立敦\n6176\t瑞儀\n6177\t達麗\n6179\t亞通\n6180\t橘子\n6182\t合晶\n6183\t關貿\n6184\t大豐電\n6185\t幃翔\n6186\t新潤\n6187\t萬潤\n6188\t廣明\n6189\t豐藝\n6190\t萬泰科\n6191\t精成科\n6192\t巨路\n6194\t育富\n6195\t詩肯\n6196\t帆宣\n6197\t佳必琪\n6198\t瑞築\n6199\t天品\n6201\t亞弘電\n6202\t盛群\n6203\t海韻電\n6204\t艾華\n6205\t詮欣\n6206\t飛捷\n6207\t雷科\n6208\t日揚\n6209\t今國光\n6210\t慶生\n6212\t理銘\n6213\t聯茂\n6214\t精誠\n6215\t和椿\n6216\t居易\n6217\t中探針\n6218\t豪勉\n6219\t富旺\n6220\t岳豐\n6221\t晉泰\n6222\t立軒\n6223\t旺矽\n6224\t聚鼎\n6225\t天瀚\n6226\t光鼎\n6227\t茂綸\n6228\t全譜\n6229\t研通\n6230\t尼得科超眾\n6231\t系微\n6233\t旺玖\n6234\t高僑\n6235\t華孚\n6236\t中湛\n6237\t驊訊\n6239\t力成\n6240\t松崗\n6241\t鑫永洋\n6242\t立康\n6243\t迅杰\n6244\t茂迪\n6245\t立端\n6246\t臺龍\n6248\t沛波\n6257\t矽格\n6259\t百徽\n6261\t久元\n6263\t普萊德\n6264\t富裔\n6265\t方土昶\n6266\t泰詠\n6269\t台郡\n6270\t倍微\n6271\t同欣電\n6272\t驊陞\n6274\t台燿\n6275\t元山\n6276\t安鈦克\n6277\t宏正\n6278\t台表科\n6279\t胡連\n6281\t全國電\n6282\t康舒\n6283\t淳安\n6284\t佳邦\n6285\t啟碁\n6290\t良維\n6291\t沛亨\n6292\t迅德\n6294\t智基\n6405\t悅城\n6409\t旭隼\n6411\t晶焱\n6412\t群電\n6414\t樺漢\n6415\t矽力*-KY\n6416\t瑞祺電通\n6417\t韋僑\n6418\t詠昇\n6419\t京晨科\n6423\t億而得\n6425\t易發\n6426\t統新\n6431\t光麗-KY\n6432\t今展科\n6435\t大中\n6438\t迅得\n6441\t廣錠\n6442\t光聖\n6443\t元晶\n6446\t藥華藥\n6449\t鈺邦\n6451\t訊芯-KY\n6456\tGIS-KY\n6461\t益得\n6462\t神盾\n6464\t台數科\n6465\t威潤\n6467\t泰合\n6469\t大樹\n6470\t宇智\n6472\t保瑞\n6474\t華豫寧\n6477\t安集\n6482\t弘煜科\n6485\t點序\n6486\t互動\n6488\t環球晶\n6491\t晶碩\n6492\t生華科\n6494\t九齊\n6496\t科懋\n6498\t久禾光\n6499\t益安\n6504\t南六\n6505\t台塑化\n6506\t雙邦\n6508\t惠光\n6509\t聚和\n6510\t精測\n6512\t啟發電\n6515\t穎崴\n6516\t勤崴國際\n6517\t保勝光學\n6523\t達爾膚\n6525\t捷敏-KY\n6526\t達發\n6527\t明達醫\n6530\t創威\n6531\t愛普*\n6532\t瑞耘\n6533\t晶心科\n6534\t正瀚-創\n6535\t順藥\n6538\t倉和\n6541\t泰福-KY\n6542\t隆中\n6546\t正基\n6547\t高端疫苗\n6548\t長科*\n6550\t北極星藥業-KY\n6552\t易華電\n6556\t勝品\n6558\t興能高\n6560\t欣普羅\n6561\t是方\n6568\t宏觀\n6569\t醫揚\n6570\t維田\n6573\t虹揚-KY\n6574\t霈方\n6576\t逸達\n6577\t勁豐\n6578\t達邦蛋白\n6579\t研揚\n6581\t鋼聯\n6582\t申豐\n6584\t南俊國際\n6585\t鼎基\n6588\t東典光電\n6589\t台康生技\n6590\t普鴻\n6591\t動力-KY\n6592\t和潤企業\n6592A\t和潤企業甲特\n6592B\t和潤企業乙特\n6593\t台灣銘板\n6596\t寬宏藝術\n6597\t立誠\n6598\tABC-KY\n6599\t普達系統\n6603\t富強鑫\n6604\t儒億\n6605\t帝寶\n6606\t建德工業\n6609\t瀧澤科\n6612\t奈米醫材\n6613\t朋億*\n6614\t資拓宏宇\n6615\t慧智\n6616\t特昇-KY\n6617\t共信-KY\n6620\t漢達\n6624\t萬年清\n6625\t必應\n6629\t泰金-KY\n6637\t醫影\n6640\t均華\n6641\t基士德-KY\n6642\t富致\n6643\tM31\n6645\t金萬林-創\n6649\t台生材\n6651\t全宇昕\n6654\t天正國際\n6655\t科定\n6657\t華安\n6658\t聯策\n6661\t威健生技\n6662\t樂斯科\n6664\t群翊\n6666\t羅麗芬-KY\n6667\t信紘科\n6668\t中揚光\n6669\t緯穎\n6670\t復盛應用\n6671\t三能-KY\n6672\t騰輝電子-KY\n6679\t鈺太\n6680\t鑫創電子\n6683\t雍智科技\n6684\t安格\n6689\t伊雲谷\n6690\t安碁資訊\n6691\t洋基工程\n6692\t進能服\n6693\t廣閎科\n6695\t芯鼎\n6697\t東捷資訊\n6698\t旭暉應材\n6703\t軒郁\n6706\t惠特\n6708\t天擎\n6712\t長聖\n6715\t嘉基\n6716\t應廣\n6719\t力智\n6720\t久昌\n6721\t信實\n6722\t輝創\n6725\t矽科宏晟\n6727\t亞泰金屬\n6728\t上洋\n6730\t常廣\n6732\t昇佳電子\n6733\t博晟生醫\n6735\t美達科技\n6739\t竹陞科技\n6741\t91APP*-KY\n6742\t澤米\n6743\t安普新\n6751\t智聯服務\n6752\t叡揚\n6753\t龍德造船\n6754\t匯僑設計\n6756\t威鋒電子\n6757\t台灣虎航\n6761\t穩得\n6762\t達亞\n6763\t綠界科技*\n6767\t台微醫\n6768\t志強-KY\n6770\t力積電\n6771\t平和環保-創\n6776\t展碁國際\n6781\tAES-KY\n6782\t視陽\n6785\t昱展新藥\n6788\t華景電\n6789\t采鈺\n6790\t永豐實\n6791\t虎門科技\n6792\t詠業\n6794\t向榮生技\n6796\t晉弘\n6799\t來頡\n6803\t崑鼎\n6804\t明係\n6805\t富世達\n6807\t峰源-KY\n6811\t宏碁資訊\n6821\t聯寶\n6823\t濾能\n6825\t和暢科技\n6829\t千附精密\n6830\t汎銓\n6831\t邁科\n6834\t天二科技\n6835\t圓裕\n6838\t台新藥\n6840\t東研信超\n6841\t長佳智能\n6843\t進典\n6844\t諾貝兒\n6846\t綠茵\n6854\t錼創科技-KY創\n6855\t數泓科\n6856\t鑫傳\n6859\t伯特光\n6861\t睿生光電\n6862\t三集瑞-KY\n6863\t永道-KY\n6865\t偉康科技\n6869\t雲豹能源\n6870\t騰雲*\n6872\t浩宇生醫\n6873\t泓德能源\n6874\t倍力\n6875\t國邑*\n6877\t鏵友益\n6881\t潤德\n6884\t海柏特\n6885\t全福生技\n6887\t寶綠特-KY\n6890\t來億-KY\n6894\t衛司特\n6895\t宏碩系統\n6898\t程曦資訊\n6899\t創為精密\n6901\t鑽石投資\n6902\tGOGOLOOK\n6903\t巨漢\n6904\t伯鑫\n6906\t現觀科\n6907\t雅特力-KY\n6908\t宏碁遊戲-創\n6909\t創控\n6910\t德鴻\n6913\t鴻呈\n6914\t阜爾運通\n6916\t華凌\n6918\t愛派司\n6919\t康霈*\n6921\t嘉雨思-創\n6922\t宸曜\n6923\t中台\n6924\t榮惠-KY創\n6925\t意藍\n6928\t攸泰科技\n6929\t佑全\n6931\t青松健康\n6933\tAMAX-KY\n6934\t心誠鎂\n6936\t永鴻生技\n6937\t天虹\n6938\t藍新資訊\n6944\t兆聯實業\n6945\t圓祥生技\n6947\t台鎔科技\n6949\t沛爾*-創\n6951\t青新-創\n6952\t大武山\n6953\t家碩\n6955\t邦睿生技-創\n6957\t裕慶-KY\n6958\t日盛台駿\n6958A\t日盛台駿甲特\n6961\t旅天下\n6962\t奕力-KY\n6965\t中傑-KY\n6967\t汎瑋材料\n6968\t萬達寵物\n6969\t成信實業*-創\n6971\t惠民實業\n6982\t大井泵浦\n6983\t華洋精機\n6986\t和迅\n6988\t威力暘-創\n6994\t富威電力\n6996\t力領科技\n6997\t博弘\n7402\t邑錡\n7547\t碩網\n7556\t意德士\n7584\t樂意\n7610\t聯友金屬-創\n7631\t聚賢研發-創\n7642\t昶瑞機電\n7689\t大鵬科CLMX\n7703\t銳澤\n7704\t明遠精密\n7705\t三商餐飲\n7708\t全家餐飲\n7709\t榮田\n7710\t東擎科技\n7711\t永擎\n7712\t博盛半導體\n7713\t威力德生醫\n7714\t創泓科技\n7715\t裕山\n7716\t昱臺國際\n7717\t萊德光電-KY\n7718\t友鋮\n7721\t微程式\n7722\tLINEPAY\n7723\t築間\n7728\t光焱科技\n7730\t暉盛-創\n7732\t金興精密\n7734\t印能科技\n7736\t虎山\n7738\t東聯互動\n7740\t熙特爾-創\n7743\t金利食安\n7744\t崴寶\n7747\t昕奇雲端\n7749\t意騰-KY\n7750\t新代\n7751\t竑騰\n7753\t星亞\n7757\t金色三麥\n7760\t享溫馨\n7762\t吉晟生\n7765\t中華資安\n7767\t仁大資訊\n7768\t頌勝科技\n7769\t鴻勁\n7770\t君曜\n7772\t耀穎\n7777\t能率亞洲\n7780\t大研生醫*\n7782\t光速火箭\n7786\t東方風能\n7788\t松川精密\n7791\t皇家可口\n7792\t安葆\n7794\t宏碁智新\n7795\t長廣\n7799\t禾榮科\n7801\t華芸科技\n7803\t雲象科技-創\n7805\t威聯通\n7806\t精華生醫\n7810\t捷創科技\n7811\t民盛\n7812\t稜研科技*-創\n7814\t海昌生技\n7818\t溢泰實業\n7819\t精誠金融\n7820\t立盈\n7821\t神數\n7822\t倍利科\n7823\t奧義賽博-KY創\n7825\t和亞智慧\n7827\t漢康-KY創\n7828\t創新服務\n7835\t永悅健康-創\n7839\t達人網\n7842\t天能綠電\n7843\t英柏得\n7848\t騏億鑫\n7855\t和運租車\n7856\t漢測\n7861\t貝爾威勒\n7867\t特力屋\n7869\t宏于電機\n7872\t登豐\n7874\t禾碩康-KY\n7881\t科明\n7889\t騰勢\n7901\t大大寬頻\n8011\t台通\n8016\t矽創\n8021\t尖點\n8024\t佑華\n8027\t鈦昇\n8028\t昇陽半導體\n8032\t光菱\n8033\t雷虎\n8034\t榮群\n8038\t長園科\n8039\t台虹\n8040\t九暘\n8042\t金山電\n8043\t蜜望實\n8044\t網家\n8045\t達運光電\n8046\t南電\n8047\t星雲\n8048\t德勝\n8049\t晶采\n8050\t廣積\n8054\t安國\n8058\t耐特\n8059\t凱碩\n8064\t東捷\n8066\t來思達\n8067\t志旭\n8068\t全達\n8069\t元太\n8070\t長華*\n8071\t能率網通\n8072\t陞泰\n8074\t鉅橡\n8076\t伍豐\n8077\t洛碁\n8080\t泰霖\n8081\t致新\n8083\t瑞穎\n8085\t福華\n8086\t宏捷科\n8087\t麗升能源\n8088\t品安\n8089\t康全電訊\n8091\t翔名\n8092\t建暐\n8093\t保銳\n8096\t擎亞\n8097\t常珵\n8099\t大世科\n8101\t華冠\n8102\t傑霖科技\n8103\t瀚荃\n8104\t錸寶\n8105\t凌巨\n8107\t大億金茂\n8109\t博大\n8110\t華東\n8111\t立碁\n8112\t至上\n8112A\t至上甲特\n8114\t振樺電\n8121\t越峰\n8131\t福懋科\n8147\t正淩\n8150\t南茂\n8155\t博智\n8162\t微矽電子-創\n8163\t達方\n8171\t天宇\n8176\t智捷\n8182\t加高\n8201\t無敵\n8210\t勤誠\n8213\t志超\n8215\t明基材\n8222\t寶一\n8227\t巨有科技\n8234\t新漢\n8240\t華宏\n8249\t菱光\n8255\t朋程\n8261\t富鼎\n8271\t宇瞻\n8272\t全景軟體\n8277\t商丞\n8279\t生展\n8284\t三竹\n8289\t泰藝\n8291\t尚茂\n8299\t群聯\n8341\t日友\n8342\t益張\n8349\t恒耀\n8349A\t恒耀甲特\n8354\t冠好\n8358\t金居\n8367\t建新國際\n8374\t羅昇\n8383\t千附\n8390\t金益鼎\n8401\t白紗科\n8403\t盛弘\n8404\t百和興業-KY\n8409\t商之器\n8410\t森田\n8411\t福貞-KY\n8415\t大國鋼\n8416\t實威\n8421\t旭源\n8422\t可寧衛*\n8423\t保綠-KY\n8424\t惠普\n8426\t紅木-KY\n8429\t金麗-KY\n8431\t匯鑽科\n8432\t東生華\n8433\t弘帆\n8435\t鉅邁\n8436\t大江\n8437\t大地-KY\n8438\t昶昕\n8440\t綠電\n8442\t威宏-KY\n8443\t阿瘦\n8444\t綠河-KY\n8446\t華研\n8450\t霹靂\n8454\t富邦媒\n8455\t大拓-KY\n8462\t柏文\n8463\t潤泰材\n8464\t億豐\n8466\t美吉吉-KY\n8467\t波力-KY\n8472\t納維康\n8473\t山林水\n8476\t台境*\n8477\t創業家\n8478\t東哥遊艇\n8481\t政伸\n8482\t商億-KY\n8487\t愛爾達-創\n8488\t吉源-KY\n8489\t三貝德\n8499\t鼎炫-KY\n8905\t裕國\n8906\t花王\n8908\t欣雄\n8916\t光隆\n8917\t欣泰\n8921\t沈氏\n8923\t時報\n8924\t大田\n8926\t台汽電\n8927\t北基\n8928\t鉅明\n8929\t富堡\n8930\t青鋼\n8931\t大汽電\n8932\t智通*\n8933\t愛地雅\n8935\t邦泰\n8936\t國統\n8937\t合騏*\n8938\t明安\n8940\t新天地\n8941\t關中\n8942\t森鉅\n8996\t高力\n9103\t美德醫療-DR\n910322\t康師傅-DR\n9105\t泰金寶-DR\n910861\t神州-DR\n9110\t越南控-DR\n911608\t明輝-DR\n911622\t泰聚亨-DR\n911868\t同方友友-DR\n912000\t晨訊科-DR\n9136\t巨騰-DR\n9802\t鈺齊-KY\n9902\t台火\n9904\t寶成\n9905\t大華\n9906\t欣巴巴\n9907\t統一實\n9908\t大台北\n9910\t豐泰\n9911\t櫻花\n9912\t偉聯\n9914\t美利達\n9917\t中保科\n9918\t欣天然\n9919\t康那香\n9921\t巨大\n9924\t福興\n9925\t新保\n9926\t新海\n9927\t泰銘\n9928\t中視\n9929\t秋雨\n9930\t中聯資源\n9931\t欣高\n9933\t中鼎\n9934\t成霖\n9935\t慶豐富\n9937\t全國\n9938\t百和\n9939\t宏全\n9940\t信義\n9941\t裕融\n9941A\t裕融甲特\n9942\t茂順\n9943\t好樂迪\n9944\t新麗\n9945\t潤泰新\n9946\t三發地產\n9949\t琉園\n9950\t萬國通\n9951\t皇田\n9955\t佳龍\n9958\t世紀鋼\n9960\t邁達康\n9962\t有益";
+let nlEmbeddedMap=null;
+const nlCache=new Map(),nlPending=new Map(),nlBackgroundTried=new Set();
+try{
+ const raw=JSON.parse(localStorage.getItem(NL_KEY)||'[]');
+ if(Array.isArray(raw))for(const e of raw)if(Array.isArray(e)&&typeof e[0]==='string'&&e[1]&&typeof e[1].name==='string'&&Number(e[1].at)>0)nlCache.set(e[0],e[1]);
+}catch(e){}
+function nlPersist(){
+ while(nlCache.size>500)nlCache.delete(nlCache.keys().next().value);
+ try{localStorage.setItem(NL_KEY,JSON.stringify([...nlCache]));}catch(e){}
+}
+function nlText(v){return typeof v==='string'?v.trim().replace(/\s+/g,' '):'';}
+function nlPlaceholder(name,code){
+ const n=String(name||'').trim(),c=String(code||'').trim();
+ return !n||n.toUpperCase()===c.toUpperCase()||['未命名','未知','股票名稱','例：台積電','例：Apple','—','-'].includes(n);
+}
+function nlSymbol(market,code){
+ const s=String(code||'').trim().normalize('NFKC').toUpperCase();
+ if(market==='US')return mqUSSymbol(s);
+ const m=mqSymbol(s);
+ return m&&m.code.length>=4?m.code:null;
+}
+function nlEmbeddedName(market,code){
+ if(market==='US')return '';
+ const sym=nlSymbol(market,code);if(!sym)return '';
+ if(!nlEmbeddedMap){
+  nlEmbeddedMap=new Map();
+  for(const line of nlEmbedded.split('\n')){const i=line.indexOf('\t');if(i>0)nlEmbeddedMap.set(line.slice(0,i),line.slice(i+1));}
+ }
+ return nlEmbeddedMap.get(sym)||'';
+}
+function nlCached(market,code,expired=false){
+ const sym=nlSymbol(market,code);if(!sym)return '';
+ const c=nlCache.get(holdKey(market,sym));
+ return c&&(expired||Date.now()-c.at<NL_TTL)?c.name:'';
+}
+function nlStore(market,sym,name){
+ const k=holdKey(market,sym);nlCache.delete(k);nlCache.set(k,{name,at:Date.now()});nlPersist();
+}
+function nlSaved(market,code){
+ const s=String(code||'').trim();
+ const c=market==='US'?s.toUpperCase():s;
+ const l=db.trades.filter(t=>tradeMarket(t)===market&&String(t.code).toUpperCase()===c.toUpperCase()&&!nlPlaceholder(t.name,t.code)).sort(tradeOrder);
+ return l.length?l[l.length-1].name:'';
+}
+function nlLocal(market,code){
+ return nlCached(market,code)||nlCached(market,code,true)||nlEmbeddedName(market,code);
+}
+function nlDisplay(market,code,name){
+ if(!nlPlaceholder(name,code))return name;
+ return nlSaved(market,code)||nlLocal(market,code)||name||'';
+}
+async function nlFetch(url,body){
+ const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),7000);
+ try{
+  const opts={credentials:'omit',referrerPolicy:'no-referrer',signal:ctl.signal};
+  if(body){opts.method='POST';opts.headers={'Content-Type':'text/plain'};opts.body=JSON.stringify(body);}
+  const r=await fetch(url,{...opts});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  return await r.json();
+ }finally{clearTimeout(timer);}
+}
+async function nlTradingView(market,syms){
+ const us=market==='US';
+ const data=await nlFetch('https://scanner.tradingview.com/'+(us?'america':'taiwan')+'/scan',{
+  filter:[{left:'name',operation:'in_range',right:syms}],
+  columns:us?['name','description']:['name','local_description','description'],
+  range:[0,Math.max(20,syms.length*4)]
+ });
+ if(!data||!Array.isArray(data.data))throw new Error('股票名稱格式不正確');
+ const pref=us?['NASDAQ','NYSE','AMEX','CBOE','BATS','NYSEARCA','OTC']:['TWSE','TPEX','ROCO'];
+ const out=new Map();
+ for(const sym of syms){
+  const rows=data.data.filter(r=>r&&Array.isArray(r.d)&&String(r.d[0]).toUpperCase()===sym&&pref.includes(String(r.s||'').split(':')[0]));
+  rows.sort((a,b)=>pref.indexOf(String(a.s).split(':')[0])-pref.indexOf(String(b.s).split(':')[0]));
+  for(const r of rows){
+   const local=nlText(r.d[1]),desc=us?'':nlText(r.d[2]);
+   const name=us?local:(/[\u3400-\u9fff]/.test(local)?local:'');
+   if(name){out.set(sym,{name});break;}
+   if(desc&&!out.has(sym))out.set(sym,{name:desc,english:true});
+  }
+ }
+ return out;
+}
+function nlLookup(market,code){
+ const sym=nlSymbol(market,code);
+ if(!sym)return Promise.resolve({status:'missing'});
+ const cached=nlCached(market,sym);
+ if(cached)return Promise.resolve({status:'found',name:cached});
+ const key=holdKey(market,sym);
+ if(nlPending.has(key))return nlPending.get(key);
+ const p=(async()=>{
+  let tv=null,failed=false;
+  try{tv=(await nlTradingView(market,[sym])).get(sym)||null;}catch(e){failed=true;}
+  if(tv&&!tv.english){nlStore(market,sym,tv.name);return {status:'found',name:tv.name};}
+  if(market!=='US'){
+   const embedded=nlEmbeddedName(market,sym);
+   if(embedded)return {status:'found',name:embedded,fallback:true};
+   try{
+    const fm=await nlFetch('https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockInfo&data_id='+encodeURIComponent(sym));
+    if(!fm||!Array.isArray(fm.data))throw new Error('股票名稱格式不正確');
+    const row=fm.data.find(r=>r&&String(r.stock_id).toUpperCase()===sym&&nlText(r.stock_name));
+    if(row){const name=nlText(row.stock_name);nlStore(market,sym,name);return {status:'found',name};}
+    failed=false;
+   }catch(e){}
+   if(tv)return {status:'found',name:tv.name};
+  }
+  const old=nlCached(market,sym,true);
+  if(old)return {status:'found',name:old,fallback:true};
+  return {status:failed?'error':'missing'};
+ })().finally(()=>nlPending.delete(key));
+ nlPending.set(key,p);
+ return p;
+}
+function nlState(f){
+ if(!f._nl){
+  const market=f.market.value==='US'?'US':'TW',raw=f.code.value.trim();
+  const key=raw?holdKey(market,raw.toUpperCase()):'';
+  f._nl={raw,key,timer:null,seq:0,done:'',manualName:!!(f.dataset.id&&!nlPlaceholder(f.name.value,raw)),nameOwner:f.name.value.trim()?key:''};
+ }
+ return f._nl;
+}
+function nlHint(f,text){
+ const h=f.querySelector('#trNameHint');if(!h)return;
+ h.textContent=text||'';h.hidden=!text;
+}
+function nlUpdate(f,immediate=false,manualMarket=false){
+ if(!f)return;
+ const st=nlState(f),raw=f.code.value.trim();
+ let market=f.market.value==='US'?'US':'TW';
+ if(!manualMarket&&raw!==st.raw){
+  const s=raw.normalize('NFKC');
+  const detected=/^[0-9]/.test(s)?'TW':/^[A-Za-z]/.test(s)?'US':null;
+  if(detected&&detected!==market){
+   market=detected;f.market.value=market;
+   if(market==='US'&&!f.dataset.id&&!f.accountId.value){const a=db.accounts.find(a=>a.currency==='USD');if(a)f.accountId.value=a.id;}
+   syncTradeKindUI(true);
+  }
+ }
+ st.raw=raw;
+ const key=raw?holdKey(market,raw.toUpperCase()):'';
+ if(st.key!==key){
+  clearTimeout(st.timer);st.timer=null;st.seq++;st.done='';st.running='';st.cleared=false;
+  if(st.nameOwner&&st.nameOwner!==key){f.name.value='';st.manualName=false;st.nameOwner='';}
+  st.key=key;nlHint(f,'');
+ }
+ if(!raw){nlHint(f,'');return;}
+ if(st.done===key)return;
+ if(st.manualName&&f.name.value.trim()){
+  // Editing an unchanged record keeps the user's saved name.
+  if(f.dataset.id){st.done=key;return;}
+ }
+ if(immediate){clearTimeout(st.timer);st.timer=null;nlRun(f);return;}
+ if(!st.timer && st.running!==key){
+  st.timer=setTimeout(()=>{st.timer=null;if($('#tradeForm')===f)nlRun(f);},450);
+ }
+}
+async function nlRun(f){
+ const st=nlState(f),raw=f.code.value.trim();
+ if(!raw)return;
+ const market=f.market.value==='US'?'US':'TW';
+ const key=holdKey(market,raw.toUpperCase());
+ if(st.running===key&&st.runningSeq===st.seq)return;
+ const seq=++st.seq;
+ st.running=key;st.runningSeq=seq;
+ let res;
+ try{res=await nlLookup(market,raw);}catch(e){res={status:'error'};}
+ if($('#tradeForm')!==f||st.seq!==seq||st.key!==key)return;
+ st.running='';st.done=key;
+ if(res.status==='found'){
+  nlHint(f,'');
+  if(!st.manualName){
+   f.name.value=res.name;st.nameOwner=key;
+  }
+ }else{
+  const saved=nlSaved(market,raw);
+  if(saved&&!st.manualName){f.name.value=saved;st.nameOwner=key;}
+  nlHint(f,res.status==='missing'?'找不到這個代號，可自行輸入股票名稱或直接儲存。':'暫時無法查詢股票名稱，可自行輸入或直接儲存。');
+ }
+}
+document.addEventListener('input',e=>{
+ const t=e.target,f=t.closest&&t.closest('#tradeForm');if(!f)return;
+ const st=nlState(f);
+ if(t.name==='name'){
+  st.manualName=true;st.cleared=!t.value.trim();
+  st.nameOwner=f.code.value.trim()?st.key:'';
+  return;
+ }
+ if(t.name==='code'){
+  if(e.isComposing)return;
+  nlUpdate(f,false);
+ }
+});
+document.addEventListener('compositionend',e=>{
+ const t=e.target,f=t.closest&&t.closest('#tradeForm');
+ if(f&&t.name==='code')nlUpdate(f,false);
+});
+document.addEventListener('change',e=>{
+ const t=e.target,f=t.closest&&t.closest('#tradeForm');
+ if(f&&t.name==='code')nlUpdate(f,true);
+});
+document.addEventListener('focusout',e=>{
+ const t=e.target,f=t.closest&&t.closest('#tradeForm');
+ if(f&&t.name==='code')nlUpdate(f,true);
+});
+
+// Existing records without a name are displayed using cached names.
+// This does not rewrite stored data or trigger cloud sync.
+let nlBgTimer=null;
+function nlBackfill(){
+ if(!db||loadProblem||nlBgTimer)return;
+ nlBgTimer=setTimeout(async()=>{
+  nlBgTimer=null;
+  if(!db||loadProblem)return;
+  let changed=false;
+  for(const market of ['TW','US']){
+   const syms=[...new Set(db.trades.filter(t=>tradeMarket(t)===market&&nlPlaceholder(t.name,t.code)).map(t=>nlSymbol(market,t.code)).filter(Boolean))]
+    .filter(sym=>!nlCached(market,sym)&&!nlEmbeddedName(market,sym)&&!nlBackgroundTried.has(holdKey(market,sym)));
+   for(let i=0;i<syms.length;i+=80){
+    const batch=syms.slice(i,i+80);
+    batch.forEach(sym=>nlBackgroundTried.add(holdKey(market,sym)));
+    try{
+     const found=await nlTradingView(market,batch);
+     for(const [sym,v] of found){nlStore(market,sym,v.name);changed=true;}
+    }catch(e){}
+   }
+  }
+  if(changed){
+   mqRender();
+   if(ui.tab==='list'||ui.tab==='accounts'||(ui.tab==='stocks'&&ui.stockView!=='hold')){
+    const a=document.activeElement;
+    if(!a||!a.matches('input,textarea,select')){const y=window.scrollY;render();window.scrollTo(0,y);}
+   }
+  }
+ },300);
+}
+
 load();
 render();
 mqStarted=true;
+nlBackfill();
 setTimeout(()=>{if(mqCodes().length||hasUS())mqRefresh(false);},0);
 setInterval(mqTick,5000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)mqTick();});
