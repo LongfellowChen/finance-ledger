@@ -151,6 +151,13 @@ details summary{cursor:pointer;font-weight:600;min-height:40px;display:flex;alig
  main{padding-bottom:40px}
  .header{position:static}
 }
+.mq-panel{margin:12px 0}
+.mq-panel .hint{margin-top:6px}
+.mq-info{font-size:12px;line-height:1.5;color:var(--muted);margin-top:5px;overflow-wrap:anywhere;white-space:normal}
+.mq-warn{color:#9a4b00}
+.mq-choice{display:flex;align-items:flex-start;gap:8px;margin:8px 0;min-height:36px;font-size:14px;cursor:pointer}
+.mq-choice input{width:20px;min-height:20px;flex:none;margin-top:2px}
+#priceForm .foot{flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -263,7 +270,7 @@ function validate(x){
   if(kind==='cashdiv'&&!(amount>0))continue;
   d.trades.push({id:String(t.id),date:t.date,kind,code,name:String(t.name||''),shares,price,amount:kind==='cashdiv'?amount:0,fee:Math.max(0,Number(t.fee)||0),feeManual:!!t.feeManual,tax:Math.max(0,Number(t.tax)||0),taxType:['normal','day','etf'].includes(t.taxType)?t.taxType:'normal',accountId:!noDebit&&ids.has(acc)?acc:'',...(noDebit?{noDebit:true}:{}),note:String(t.note||''),example:!!t.example,createdAt:String(t.createdAt||''),updatedAt:String(t.updatedAt||'')});
  }
- if(x.prices&&typeof x.prices==='object'){for(const [c,p] of Object.entries(x.prices)){const v=Number(p&&typeof p==='object'?p.price:p);if(isFinite(v)&&v>0)d.prices[c]={price:v,updatedAt:String(p&&p.updatedAt||''),example:!!(p&&p.example)};}}
+ if(x.prices&&typeof x.prices==='object'){for(const [c,p] of Object.entries(x.prices)){const v=Number(p&&typeof p==='object'?p.price:p);if(isFinite(v)&&v>0)d.prices[c]={price:v,updatedAt:String(p&&p.updatedAt||''),example:!!(p&&p.example),...(p&&p.override===true?{override:true}:{})};}}
  return d;
 }
 function save(){db.updatedAt=new Date().toISOString();try{localStorage.setItem(KEY,JSON.stringify(db));}catch(e){console.error(e);toast('儲存失敗：瀏覽器儲存空間不足或被停用');}}
@@ -329,7 +336,7 @@ function entryText(e){const r=e.raw;if(e.src==='tx')return [r.note,r.category,ac
 function assets(){
  let cash=0,bank=0;for(const a of db.accounts){const b=balance(a.id);if(a.type==='bank')bank+=b;else cash+=b;}
  let mv=0,cost=0,unreal=0,missing=0,realized=0;
- for(const h of holdingsList()){realized+=h.realized;if(h.shares<=0)continue;cost+=h.cost;const p=db.prices[h.code];if(p){const v=r2(h.shares*p.price);mv+=v;unreal+=v-h.cost;}else{mv+=h.cost;missing++;}}
+ for(const h of holdingsList()){realized+=h.realized;if(h.shares<=0)continue;cost+=h.cost;const p=mqPrice(h.code);if(p){const v=r2(h.shares*p.price);mv+=v;unreal+=v-h.cost;}else{mv+=h.cost;missing++;}}
  return {cash:r2(cash),bank:r2(bank),stock:r2(mv),cost:r2(cost),unreal:r2(unreal),missing,realized:r2(realized),total:r2(cash+bank+mv)};
 }
 
@@ -350,6 +357,7 @@ function render(){renderNav();const m=$('#main');
  else if(ui.tab==='stocks')m.innerHTML=banner()+viewStocks();
  else if(ui.tab==='accounts')m.innerHTML=banner()+viewAccounts();
  window.scrollTo(0,0);
+ mqDiscover();
 }
 
 function entryHTML(e,opts){
@@ -381,7 +389,7 @@ function entryHTML(e,opts){
 function viewHome(){
  const a=assets();
  let h='<div class="stats">';
- h+='<div class="stat hero"><div class="k">總資產（現金＋銀行＋股票）</div><div class="v" id="totalAssets">'+money(a.total)+'</div><div class="k">股票以'+(a.missing?'市價計算，未輸入市價的 '+a.missing+' 檔以成本計':'市價計算')+'</div></div>';
+ h+='<div class="stat hero"><div class="k">總資產（現金＋銀行＋股票）</div><div class="v" id="totalAssets">'+money(a.total)+'</div><div class="k">股票以'+(a.missing?'市價計算，尚無市價的 '+a.missing+' 檔以成本計':'市價計算')+'</div></div>';
  h+='<div class="stat"><div class="k">現金</div><div class="v" id="sumCash">'+money(a.cash)+'</div></div>';
  h+='<div class="stat"><div class="k">銀行</div><div class="v" id="sumBank">'+money(a.bank)+'</div></div>';
  h+='</div>';
@@ -395,9 +403,10 @@ function viewHome(){
  h+='<section class="panel"><div class="between section-title"><h3>帳戶餘額</h3><button class="btn small" data-tab="accounts">管理</button></div>'+(db.accounts.length?'<ul class="list">'+db.accounts.map(x=>'<li class="item"><div class="main"><div class="t">'+exTag(x.example)+esc(x.name)+'</div><div class="s">'+(x.type==='bank'?'銀行帳戶':'現金')+'</div></div><div class="amt">'+money(balance(x.id))+'</div></li>').join('')+'</ul>':'<p class="muted">尚未建立帳戶</p>')+'</section>';
  h+='</div><div>';
  const hs=holdingsList().filter(x=>x.shares>0);
+ h+=mqPanel();
  h+='<section class="panel"><div class="between section-title"><h3>持股摘要</h3><button class="btn small" data-tab="stocks">查看股票</button></div>';
  h+='<div class="kv" style="margin-bottom:8px"><div><span>股票市值</span><span id="sumStock">'+money(a.stock)+'</span></div><div><span>未實現損益</span><span id="sumUnreal" class="'+plClass(a.unreal)+'">'+signed(a.unreal)+'</span></div></div>';
- h+=(hs.length?'<ul class="list" id="homeHoldings">'+hs.map(x=>{const p=db.prices[x.code];const v=p?r2(x.shares*p.price):x.cost;return '<li class="item"><div class="main"><div class="t">'+esc(x.code+' '+x.name)+'</div><div class="s">'+fmt(x.shares)+' 股・'+(p?'市價 '+fmt(p.price,2):'未輸入市價，以成本計')+'</div></div><div class="amt">'+money(v)+'</div></li>';}).join('')+'</ul>':'<p class="muted">尚無持股</p>')+'</section>';
+ h+=(hs.length?'<ul class="list" id="homeHoldings">'+hs.map(x=>{const p=mqPrice(x.code);const v=p?r2(x.shares*p.price):x.cost;return '<li class="item"><div class="main"><div class="t">'+esc(x.code+' '+x.name)+'</div><div class="s">'+fmt(x.shares)+' 股・'+(p?'市價 '+fmt(p.price,2):'未輸入市價，以成本計')+mqInfo(x.code)+'</div></div><div class="amt">'+money(v)+'</div></li>';}).join('')+'</ul>':'<p class="muted">尚無持股</p>')+'</section>';
  h+='</div></div>';
  return h;
 }
@@ -445,14 +454,15 @@ function holdingsHTML(){
  let h='<div class="stats"><div class="stat"><div class="k">股票市值</div><div class="v" id="hMv">'+money(a.stock)+'</div></div><div class="stat"><div class="k">持有成本</div><div class="v" id="hCost">'+money(a.cost)+'</div></div><div class="stat"><div class="k">未實現損益</div><div class="v '+plClass(a.unreal)+'" id="hUnreal">'+signed(a.unreal)+'</div></div><div class="stat"><div class="k">已實現損益（累計）</div><div class="v '+plClass(a.realized)+'" id="hReal">'+signed(a.realized)+'</div></div></div>';
  const errs=computeHoldings(db.trades).errors;if(errs.length)h+='<div class="banner">'+errs.map(e=>esc(e.msg)).join('<br>')+'</div>';
  if(!hs.length)return h+'<section class="panel"><p class="muted">尚無股票紀錄。按「＋ 記錄股票」新增買進。</p></section>';
+ h+=mqPanel();
  h+='<div id="holdList">';
  for(const x of hs){
-  const p=db.prices[x.code];const avg=x.shares>0?x.cost/x.shares:0;
+  const p=mqPrice(x.code);const avg=x.shares>0?x.cost/x.shares:0;
   const mv=p?r2(x.shares*p.price):null;const un=p&&x.shares>0?r2(mv-x.cost):null;
-  h+='<div class="hold" data-code="'+esc(x.code)+'"><div class="between"><div><strong>'+esc(x.code)+' '+esc(x.name)+'</strong>'+(x.shares>0?'':' <span class="tag">已全部賣出</span>')+'<div class="s hint">持有 '+lotsText(x.shares)+'</div></div><button class="btn small" data-act="set-price" data-code="'+esc(x.code)+'">'+(p?'市價 '+fmt(p.price,2):'輸入市價')+'</button></div>';
+  h+='<div class="hold" data-code="'+esc(x.code)+'"><div class="between"><div><strong>'+esc(x.code)+' '+esc(x.name)+'</strong>'+(x.shares>0?'':' <span class="tag">已全部賣出</span>')+'<div class="s hint">持有 '+lotsText(x.shares)+'</div></div><button class="btn small" data-act="set-price" data-code="'+esc(x.code)+'">'+(p?'市價 '+fmt(p.price,2):'輸入市價')+'</button></div>'+(x.shares>0?mqInfo(x.code):'');
   h+='<div class="kv"><div><span>平均成本</span><span>'+(x.shares>0?fmt(avg,2):'—')+'</span></div><div><span>持有成本</span><span>'+money(x.cost)+'</span></div><div><span>市值</span><span>'+(mv!==null&&x.shares>0?money(mv):(x.shares>0?'未輸入市價':'—'))+'</span></div><div><span>未實現損益</span><span class="'+(un!==null?plClass(un):'')+'">'+(un!==null?signed(un)+(x.cost?' ('+(un/x.cost*100).toFixed(1)+'%)':''):'—')+'</span></div><div><span>已實現損益</span><span class="'+plClass(x.realized)+'">'+signed(x.realized)+'</span></div><div><span>現金股利</span><span>'+money(x.dividends)+'</span></div></div></div>';
  }
- h+='</div><p class="hint">平均成本＝（買進金額＋手續費）÷ 股數，採平均成本法；股票股利會增加股數、稀釋平均成本。未實現損益未扣除未來賣出的手續費與稅。市價需自行輸入，本程式不會連線抓取股價。紅字為獲利、綠字為虧損。</p>';
+ h+='</div><p class="hint">平均成本＝（買進金額＋手續費）÷ 股數，採平均成本法；股票股利會增加股數、稀釋平均成本。未實現損益未扣除未來賣出的手續費與稅。市價會在開啟網頁時自動取得，交易時段也會定期更新；手動市價會保存為備援。紅字為獲利、綠字為虧損。</p>';
  return h;
 }
 function tradesHTML(){
@@ -709,8 +719,16 @@ document.addEventListener('click',async e=>{
   if(errs.length)msg+='\n注意：刪除後會有賣出超過持股的情況：\n'+errs.map(x=>x.msg).join('\n');
   if(await confirmDlg(msg,'刪除')){db.trades=rest;save();render();toast('已刪除');}return;}
  if(act==='trf-kind'){const f=$('#tradeForm');f.kind.value=b.dataset.kind;syncTradeKindUI();return;}
- if(act==='set-price'){const code=b.dataset.code;const p=db.prices[code];
-  openDlg('<h3>輸入市價：'+esc(code)+' '+esc(stockName(code))+'</h3><form id="priceForm" data-code="'+esc(code)+'"><label class="f"><span>目前每股市價</span><input name="price" inputmode="decimal" value="'+(p?p.price:'')+'"></label><p class="hint">市價由你自行輸入，用來計算市值與未實現損益。</p><p class="err" id="priceErr" hidden></p><div class="foot">'+(p?'<button type="button" class="btn danger" data-act="clear-price" data-code="'+esc(code)+'">清除市價</button>':'')+'<button type="button" class="btn" data-act="close-dlg">取消</button><button class="btn primary" type="submit">儲存</button></div></form>');setTimeout(()=>{const i=$('#priceForm input');i.focus();},50);return;}
+ if(act==='set-price'){const code=b.dataset.code;const p=mqOwn(db.prices,code);const current=mqPrice(code);
+  const fixed=p&&p.override;
+  openDlg('<h3>設定市價：'+esc(code)+' '+esc(stockName(code))+'</h3><form id="priceForm" data-code="'+esc(code)+'">'+mqInfo(code)+
+  '<label class="f" style="margin-top:10px"><span>手動每股市價</span><input name="price" inputmode="decimal" value="'+(p?p.price:current?current.price:'')+'"></label>'+
+  '<label class="mq-choice"><input type="radio" name="mode" value="auto"'+(fixed?'':' checked')+'><span>自動市價優先，抓取失敗時使用這個手動市價</span></label>'+
+  '<label class="mq-choice"><input type="radio" name="mode" value="manual"'+(fixed?' checked':'')+'><span>固定使用這個手動市價，直到恢復自動市價</span></label>'+
+  '<p class="hint">手動市價會存入備份與雲端同步；自動取得的市價只暫存在這台裝置。</p><p class="err" id="priceErr" hidden></p><div class="foot">'+
+  (fixed|| (p&&current&&current.kind!=='auto')?'<button type="button" class="btn" data-act="auto-price" data-code="'+esc(code)+'">恢復自動市價</button>':'')+
+  (p?'<button type="button" class="btn danger" data-act="clear-price" data-code="'+esc(code)+'">清除手動市價</button>':'')+
+  '<button type="button" class="btn" data-act="close-dlg">取消</button><button class="btn primary" type="submit">儲存</button></div></form>');return;}
  if(act==='clear-price'){delete db.prices[b.dataset.code];save();closeDlg();render();return;}
  if(act==='add-acct'){openDlg(acctForm(null));return;}
  if(act==='edit-acct'){openDlg(acctForm(acct(b.dataset.id)));return;}
@@ -819,7 +837,7 @@ document.addEventListener('submit',e=>{
   if(errs.length)return showErr('#trErr','持股不足：'+errs.map(x=>x.msg).join('；'));
   db.trades=next;save();closeDlg();render();toast('已儲存'+TRADE_NAME[v.kind]+' '+v.code);return;
  }
- if(f.id==='priceForm'){const p=num(f.price.value);if(!isFinite(p)||p<=0)return showErr('#priceErr','請輸入大於 0 的市價');db.prices[f.dataset.code]={price:p,updatedAt:new Date().toISOString(),example:false};save();closeDlg();render();toast('已更新市價');return;}
+ if(f.id==='priceForm'){const p=num(f.price.value);if(!isFinite(p)||p<=0)return showErr('#priceErr','請輸入大於 0 的市價');const fixed=f.querySelector('[name=mode]:checked').value==='manual';db.prices[f.dataset.code]={price:p,updatedAt:new Date().toISOString(),example:false,...(fixed?{override:true}:{})};save();closeDlg();render();toast(fixed?'已固定使用手動市價':'已儲存備用手動市價');return;}
  if(f.id==='acctForm'){const name=f.name.value.trim();const op=f.opening.value.trim()===''?0:num(f.opening.value);if(!name)return showErr('#acctErr','請輸入帳戶名稱');if(!isFinite(op))return showErr('#acctErr','期初餘額不正確');
   const id=f.dataset.id;if(id){const a=acct(id);Object.assign(a,{name,type:f.type.value,opening:r2(op),note:f.note.value.trim(),example:false});}else db.accounts.push({id:uid(),type:f.type.value,name,opening:r2(op),note:f.note.value.trim(),example:false,createdAt:new Date().toISOString()});
   save();closeDlg();render();toast('已儲存帳戶');return;}
@@ -834,8 +852,309 @@ $('#importFile').addEventListener('change',async e=>{
  }catch(err){toast('還原失敗：'+err.message);}
 });
 
+
+/* ---------- automatic market prices (local cache only) ---------- */
+const MQ_KEY='finance-ledger.market-prices.v1';
+const MQ_TV='https://scanner.tradingview.com/taiwan/scan';
+const mqOwn=(o,k)=>o&&Object.prototype.hasOwnProperty.call(o,k)?o[k]:null;
+let mqCache={};
+try{
+ const raw=JSON.parse(localStorage.getItem(MQ_KEY)||'{}');
+ if(raw&&typeof raw==='object')for(const [k,v] of Object.entries(raw)){
+  if(k!=='__proto__'&&v&&Number(v.price)>0&&isFinite(Number(v.price))&&isDate(v.date))mqCache[k]=v;
+ }
+}catch(e){mqCache={};}
+const mqStatus=new Map(),mqAttempted=new Set(),mqFallbackCache=new Map(),mqUnknownChecked=new Map();
+let mqBusy=null,mqQueued=false,mqStarted=false,mqLastAttempt=0,mqLastSuccess=0,mqFinalDay='';
+
+function mqTaipei(ts=Date.now()){
+ const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',weekday:'short',hourCycle:'h23'}).formatToParts(new Date(ts));
+ const o=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+ return {date:o.year+'-'+o.month+'-'+o.day,time:o.hour+':'+o.minute,minutes:Number(o.hour)*60+Number(o.minute),weekday:!['Sat','Sun'].includes(o.weekday)};
+}
+function mqStamp(ts){if(!ts)return '';const t=mqTaipei(ts);return t.date+' '+t.time;}
+function mqOpen(){const t=mqTaipei();return t.weekday&&t.minutes>=540&&t.minutes<810;}
+function mqCodes(){return holdingsList().filter(h=>h.shares>0).map(h=>h.code);}
+function mqSymbol(code){
+ const s=String(code).trim().toUpperCase();
+ const m=s.match(/^([0-9][0-9A-Z]{1,9})(?:\.(TW|TWO))?$/);
+ return m?{code:m[1],suffix:m[2]||''}:null;
+}
+function mqRoc(v){
+ const s=String(v||'').trim();const m=s.match(/^(\d{3,4})(\d{2})(\d{2})$/);if(!m)return '';
+ let y=Number(m[1]);if(y<1911)y+=1911;return y+'-'+m[2]+'-'+m[3];
+}
+function mqNum(v){if(v===null||v===undefined||String(v).trim()==='')return NaN;const n=Number(String(v).replace(/,/g,'').trim());return isFinite(n)&&n>0?n:NaN;}
+async function mqFetch(url,options={},type='json'){
+ const ctl=new AbortController();const timer=setTimeout(()=>ctl.abort(),10000);
+ try{
+  const r=await fetch(url,{...options,credentials:'omit',referrerPolicy:'no-referrer',signal:ctl.signal});
+  if(!r.ok)throw new Error('HTTP '+r.status);
+  const text=await r.text();
+  if(type==='text')return text;
+  return JSON.parse(text);
+ }finally{clearTimeout(timer);}
+}
+async function mqTradingView(codes){
+ const out=new Map();
+ const valid=codes.filter(c=>mqSymbol(c));
+ for(let i=0;i<valid.length;i+=100){
+  const batch=valid.slice(i,i+100);
+  const names=[...new Set(batch.map(c=>mqSymbol(c).code))];
+  const data=await mqFetch(MQ_TV,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify({
+   filter:[{left:'name',operation:'in_range',right:names}],
+   columns:['name','close','time','time|1','update_mode','currency','current_session'],
+   range:[0,names.length*4]
+  })});
+  if(!data||!Array.isArray(data.data))throw new Error('報價格式不正確');
+  for(const code of batch){
+   const sym=mqSymbol(code);
+   const exchanges=sym.suffix==='TW'?['TWSE']:sym.suffix==='TWO'?['TPEX']:['TWSE','TPEX'];
+   for(const ex of exchanges){
+    const row=data.data.find(r=>r&&r.s===ex+':'+sym.code&&Array.isArray(r.d));
+    if(!row)continue;
+    const [name,close,time,minute,mode,currency,session]=row.d;
+    const price=mqNum(close);
+    if(!isFinite(price)||currency!=='TWD'||!Number(time))continue;
+    const date=mqTaipei(Number(time)*1000).date;
+    const delay=/^delayed_streaming_(\d+)$/.exec(String(mode||''));
+    out.set(code,{price,date,minute:Number(minute)&&mqTaipei(Number(minute)*1000).date===date?mqTaipei(Number(minute)*1000).time:'',
+     source:'TradingView',market:ex==='TWSE'?'上市':'上櫃',
+     delay:delay?'延遲 '+Math.round(Number(delay[1])/60)+' 分鐘':mode==='streaming'?'即時串流':mode==='endofday'?'每日收盤':'延遲未標示',
+     session:String(session||''),fetchedAt:Date.now()});
+    break;
+   }
+  }
+ }
+ return out;
+}
+function mqCSV(text){
+ const rows=[];let row=[],cell='',quoted=false;
+ text=text.replace(/^\uFEFF/,'');
+ for(let i=0;i<text.length;i++){
+  const c=text[i];
+  if(c==='"'){if(quoted&&text[i+1]==='"'){cell+='"';i++;}else quoted=!quoted;}
+  else if(c===','&&!quoted){row.push(cell);cell='';}
+  else if((c==='\n'||c==='\r')&&!quoted){if(c==='\r'&&text[i+1]==='\n')i++;row.push(cell);if(row.some(v=>v!==''))rows.push(row);row=[];cell='';}
+  else cell+=c;
+ }
+ if(cell!==''||row.length){row.push(cell);rows.push(row);}
+ if(!rows.length)return [];
+ const head=rows.shift();
+ return rows.map(r=>Object.fromEntries(head.map((h,i)=>[h,r[i]??''])));
+}
+async function mqTwseDaily(){
+ const hit=mqFallbackCache.get('twse-all');
+ if(hit&&Date.now()-hit.at<30*60*1000)return hit.data;
+ let rows=[];
+ try{
+  const text=await mqFetch('https://www.twse.com.tw/exchangeReport/STOCK_DAY_ALL?response=json',{},'text');
+  rows=mqCSV(text).map(r=>({code:r['證券代號'],price:mqNum(r['收盤價']),date:mqRoc(r['日期'])}));
+  if(!rows.length)throw new Error('證交所資料格式不正確');
+ }catch(e){
+  const data=await mqFetch('https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL');
+  if(!Array.isArray(data))throw new Error('證交所資料格式不正確');
+  rows=data.map(r=>({code:r.Code,price:mqNum(r.ClosingPrice),date:mqRoc(r.Date)}));
+ }
+ const map=new Map(rows.map(r=>[String(r.code).trim(),r]));
+ mqFallbackCache.set('twse-all',{at:Date.now(),data:map});
+ return map;
+}
+async function mqDaily(codes){
+ const out=new Map(),failed=new Set();
+ let twse=null;
+ if(codes.some(c=>{const s=mqSymbol(c);return s&&s.suffix!=='TWO';})){
+  try{twse=await mqTwseDaily();}catch(e){twse=null;}
+ }
+ const remaining=[];
+ for(const code of codes){
+  const s=mqSymbol(code);if(!s)continue;
+  const r=twse&&s.suffix!=='TWO'?twse.get(s.code):null;
+  if(r&&isFinite(r.price)&&isDate(r.date))out.set(code,{price:r.price,date:r.date,source:'臺灣證券交易所',market:'上市',delay:'每日收盤',fetchedAt:Date.now()});
+  else remaining.push(code);
+ }
+ let index=0;
+ const worker=async()=>{
+  while(index<remaining.length){
+   const code=remaining[index++];const s=mqSymbol(code);
+   try{
+    let hit=mqFallbackCache.get('fm:'+s.code);
+    if(!hit||Date.now()-hit.at>30*60*1000){
+     const start=mqTaipei(Date.now()-20*86400000).date;
+     const data=await mqFetch('https://api.finmindtrade.com/api/v4/data?dataset=TaiwanStockPrice&data_id='+encodeURIComponent(s.code)+'&start_date='+start);
+     if(!data||data.status!==200||!Array.isArray(data.data))throw new Error('備援報價格式不正確');
+     const rows=data.data.filter(r=>r&&String(r.stock_id)===s.code&&isDate(r.date)&&isFinite(mqNum(r.close))).sort((a,b)=>a.date.localeCompare(b.date));
+     hit={at:Date.now(),data:rows.length?rows[rows.length-1]:null};
+     mqFallbackCache.set('fm:'+s.code,hit);
+    }
+    if(hit.data)out.set(code,{price:mqNum(hit.data.close),date:hit.data.date,source:'FinMind',market:'',delay:'每日收盤',fetchedAt:Date.now()});
+    else if(!twse&&s.suffix!=='TWO')failed.add(code);
+   }catch(e){failed.add(code);}
+  }
+ };
+ await Promise.all(Array.from({length:Math.min(4,remaining.length)},worker));
+ return {out,failed};
+}
+function mqSaveCache(){try{localStorage.setItem(MQ_KEY,JSON.stringify(mqCache));}catch(e){/* Keep in-memory quotes if storage is full. */}}
+
+function mqRefresh(manual=false){
+ if(mqBusy){return mqBusy;}
+ const codes=mqCodes();
+ if(!codes.length){if(manual)toast('目前沒有持股，不需要更新市價');return Promise.resolve();}
+ if(loadProblem)return Promise.resolve();
+ codes.forEach(c=>mqAttempted.add(c));
+ mqLastAttempt=Date.now();
+ mqBusy=(async()=>{
+  await Promise.resolve();
+  mqRender();
+  let primary=new Map(),primaryFailed=false;
+  try{primary=await mqTradingView(codes);}catch(e){primaryFailed=true;}
+  let missing=codes.filter(c=>!primary.has(c)&&mqSymbol(c));
+  if(!primaryFailed){
+   missing=missing.filter(c=>manual||!mqUnknownChecked.has(c)||Date.now()-mqUnknownChecked.get(c)>30*60*1000);
+  }
+  let daily={out:new Map(),failed:new Set()};
+  if(missing.length){
+   if(manual){mqFallbackCache.delete('twse-all');for(const c of missing){const s=mqSymbol(c);if(s)mqFallbackCache.delete('fm:'+s.code);}}
+   try{daily=await mqDaily(missing);}catch(e){missing.forEach(c=>daily.failed.add(c));}
+  }
+  let ok=0;
+  for(const code of codes){
+   let q=primary.get(code)||daily.out.get(code);
+   const prev=mqOwn(mqCache,code);
+   if(q&&!primary.has(code)&&prev&&prev.date>q.date){
+    mqStatus.set(code,'failed');continue;
+   }
+   if(q&&code!=='__proto__'){
+    mqCache[code]=q;ok++;
+    mqStatus.set(code,primary.has(code)?'ok':'daily');
+    mqUnknownChecked.delete(code);
+   }else if(primaryFailed||daily.failed.has(code)){
+    mqStatus.set(code,'failed');
+   }else{
+    mqStatus.set(code,'unknown');
+    if(missing.includes(code))mqUnknownChecked.set(code,Date.now());
+   }
+  }
+  if(ok)mqLastSuccess=Date.now();
+  mqSaveCache();
+ })().catch(e=>{console.error(e);}).finally(()=>{
+  mqBusy=null;mqRender();
+  const pending=mqCodes().filter(c=>!mqAttempted.has(c));
+  if(pending.length&&mqStarted)mqRefresh(false);
+  if(manual){
+   const failed=mqCodes().filter(c=>['failed','unknown'].includes(mqStatus.get(c))).length;
+   toast(failed?'有 '+failed+' 檔股票未能更新市價':'市價更新完成');
+  }
+ });
+ return mqBusy;
+}
+
+function mqPrice(code){
+ const manual=mqOwn(db.prices,code),q=mqOwn(mqCache,code),st=mqStatus.get(code);
+ if(manual&&manual.override)return {...manual,kind:'pinned'};
+ if(st==='failed'||st==='unknown'){
+  if(manual)return {...manual,kind:'manual'};
+  if(q)return {...q,kind:'stale'};
+  return null;
+ }
+ if(q)return {...q,kind:'auto'};
+ if(manual)return {...manual,kind:'manual'};
+ return null;
+}
+function mqInfo(code){
+ const p=mqPrice(code),st=mqStatus.get(code);
+ let reason='';
+ if(st==='unknown')reason='查無 '+code+' 的報價，請確認股票代號。';
+ else if(st==='failed')reason='自動取得市價失敗。';
+ let text='';
+ if(!p)text=st?'尚無可用市價，以成本計算。':'正在等待市價。';
+ else if(p.kind==='pinned')text='手動市價（固定使用，不會自動變更）';
+ else if(p.kind==='manual')text='手動市價'+(p.example?'（範例）':'')+(st==='failed'||st==='unknown'?'（備援）':'（目前使用）');
+ else{
+  const source=p.source+(p.market?'・'+p.market:'')+(p.delay?'・'+p.delay:'');
+  text=(p.kind==='stale'?'上次取得的市價・':'')+source+'・資料時間 '+p.date;
+  if(p.source==='TradingView'&&p.session==='market'&&p.minute)text=text.replace('資料時間 '+p.date,'資料時間 '+p.date+' '+p.minute+'（分鐘行情）');
+  text+='・抓取時間 '+mqStamp(p.fetchedAt);
+ }
+ if(p&&st==='daily')reason='盤中報價未取得，改用每日收盤價。';
+ const warn=st==='failed'||st==='unknown';
+ return '<div class="mq-info'+(warn?' mq-warn':'')+'" data-price-info="'+esc(code)+'">'+esc(reason+text)+'</div>';
+}
+function mqPanel(){
+ const codes=mqCodes();if(!codes.length)return '';
+ const open=mqOpen();
+ const qs=codes.map(c=>mqOwn(mqCache,c)).filter(Boolean);
+ const current=mqTaipei().date;
+ const closedHoliday=open&&qs.length>0&&qs.every(q=>q.source==='TradingView'&&q.session!=='market')&&qs.every(q=>q.date<current);
+ let status=open?'現在是交易時段，每 60 秒自動更新。':'目前非交易時段（週末、國定假日或盤後），顯示最近交易日資料。';
+ if(closedHoliday)status='今日目前沒有盤中交易，可能是休市日；顯示最近交易日資料。';
+ const bad=codes.filter(c=>['failed','unknown'].includes(mqStatus.get(c)));
+ return '<section class="panel mq-panel"><div class="between"><h3 style="margin:0">自動市價</h3><button class="btn small primary" data-act="refresh-prices"'+(mqBusy?' disabled':'')+'>'+(mqBusy?'更新中…':'更新市價')+'</button></div>'+
+ '<p class="hint" id="mqStatus" role="status">'+esc(mqBusy?'正在取得市價…':status)+'</p>'+
+ (bad.length&&!mqBusy?'<p class="hint mq-warn">有 '+bad.length+' 檔未能更新，已改用手動市價、上次取得的市價或成本。</p>':'')+
+ '<p class="hint">TradingView 上市報價約延遲 15 分鐘；各檔延遲時間如下方標示。可點各檔市價設定手動市價。</p></section>';
+}
+function mqRender(){
+ if(!db)return;
+ if(ui.tab!=='home'&&!(ui.tab==='stocks'&&ui.stockView==='hold'))return;
+ const x=window.scrollX,y=window.scrollY;
+ const active=document.activeElement;
+ let focus='';
+ if(active&&active.dataset&&active.dataset.act)focus=active.dataset.act+'|'+ (active.dataset.code||'');
+ const m=$('#main');
+ // Preserve scroll and avoid resetting other pages.
+ m.innerHTML=banner()+(ui.tab==='home'?viewHome():viewStocks());
+ window.scrollTo(x,y);
+ if(focus){
+  const el=[...m.querySelectorAll('[data-act]')].find(e=>e.dataset.act+'|'+(e.dataset.code||'')===focus);
+  if(el&&!el.disabled)el.focus({preventScroll:true});
+ }
+}
+function mqDiscover(){
+ if(!mqStarted||loadProblem)return;
+ const codes=mqCodes();
+ for(const c of [...mqAttempted])if(!codes.includes(c))mqAttempted.delete(c);
+ if(codes.some(c=>!mqAttempted.has(c))&&!mqBusy){
+  setTimeout(()=>{if(!mqBusy&&mqCodes().some(c=>!mqAttempted.has(c)))mqRefresh(false);},0);
+ }
+}
+function mqTick(){
+ if(!mqStarted||document.hidden||loadProblem)return;
+ const t=mqTaipei(),now=Date.now();
+ if(mqOpen()){
+  if(now-mqLastAttempt>=60000)mqRefresh(false);
+ }else if(t.weekday&&t.minutes>=826&&t.minutes<840&&mqFinalDay!==t.date&&now-mqLastAttempt>=60000){
+  // One update after close for delayed listed quotes.
+  mqFinalDay=t.date;mqRefresh(false);
+ }
+}
+document.addEventListener('input',e=>{
+ const f=e.target.closest('#priceForm');if(!f)return;
+ if(e.target.name==='mode'){f.dataset.modeChosen='1';return;}
+ if(e.target.name==='price'&&!f.dataset.modeChosen){
+  const fixed=f.querySelector('[name=mode][value=manual]');if(fixed)fixed.checked=true;
+ }
+});
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-act]');if(!b)return;
+ if(b.dataset.act==='refresh-prices'){mqRefresh(true);return;}
+ if(b.dataset.act==='auto-price'){
+  const code=b.dataset.code,p=mqOwn(db.prices,code);
+  if(p&&p.override){delete p.override;p.updatedAt=new Date().toISOString();save();}
+  closeDlg();render();
+  if(!mqOwn(mqCache,code)||mqStatus.get(code)!=='ok')mqRefresh(false);
+  toast('已恢復自動市價');
+ }
+});
+
 load();
 render();
+mqStarted=true;
+setTimeout(()=>mqRefresh(false),0);
+setInterval(mqTick,5000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)mqTick();});
+window.addEventListener('online',()=>mqRefresh(false));
 </script>
 <script>
 window.DRIVE_SYNC_APP={
