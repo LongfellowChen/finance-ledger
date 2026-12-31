@@ -1,8 +1,8 @@
 {
-  "name": "記帳與股票",
-  "short_name": "記帳股票",
+  "name": "銀行與股票",
+  "short_name": "銀行股票",
   "lang": "zh-TW",
-  "description": "現金收支、銀行帳戶與股票買賣整合記帳",
+  "description": "現金、銀行帳戶、轉帳與股票買賣紀錄",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
